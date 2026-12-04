@@ -10,6 +10,16 @@ use crate::{
     ProcessIndexSnapshot, TransferProgress, UpdateProgress,
 };
 
+/// 文本剪贴板同步方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipboardDirection {
+    /// 设备 → 本机（服务端 autosync 主动推）。
+    DeviceToHost,
+    /// 本机 → 设备（`mirror.clipboard.paste`）。
+    HostToDevice,
+}
+
 /// 后台任务登记信息（状态栏）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskInfo {
@@ -99,6 +109,17 @@ pub enum AppEvent {
         generation: u64,
         painted_fps: u32,
     },
+    /// 文本剪贴板同步结果。**只带元数据**：正文不经事件（`events::spawn_dispatcher`
+    /// 对所有 `AppEvent` 无条件 emit），走 `MirrorService` 的独立通道。
+    MirrorClipboard {
+        serial: String,
+        direction: crate::ClipboardDirection,
+        /// 本次涉及的字符数。
+        chars: u32,
+        ok: bool,
+        /// 是否发生截断（本机 → 设备超 `CLIPBOARD_TEXT_MAX_LENGTH`）。
+        truncated: bool,
+    },
     UpdateProgress(UpdateProgress),
 }
 
@@ -119,6 +140,7 @@ pub mod event_names {
     pub const MIRROR_STATE: &str = "mirror/state";
     pub const MIRROR_PRESENT: &str = "mirror/present";
     pub const MIRROR_PAINTED: &str = "mirror/painted";
+    pub const MIRROR_CLIPBOARD: &str = "mirror/clipboard";
     pub const UPDATE_PROGRESS: &str = "update/progress";
 }
 
@@ -140,6 +162,7 @@ impl AppEvent {
             AppEvent::MirrorState { .. } => MIRROR_STATE,
             AppEvent::MirrorPresent { .. } => MIRROR_PRESENT,
             AppEvent::MirrorPainted { .. } => MIRROR_PAINTED,
+            AppEvent::MirrorClipboard { .. } => MIRROR_CLIPBOARD,
             AppEvent::UpdateProgress(_) => UPDATE_PROGRESS,
         }
     }
@@ -149,6 +172,36 @@ impl AppEvent {
 mod tests {
     use super::*;
     use crate::{AppSettings, CaptureState};
+
+    /// §15：`mirror/clipboard` 载荷**不含**正文，只有 `serial/direction/chars/ok/truncated`。
+    /// 正文永远不进 JS——这条断言是编译期与运行期的双保险。
+    #[test]
+    fn mirror_clipboard_event_has_no_body() {
+        let event = AppEvent::MirrorClipboard {
+            serial: "S1".into(),
+            direction: crate::ClipboardDirection::DeviceToHost,
+            chars: 12,
+            ok: true,
+            truncated: false,
+        };
+        let v = serde_json::to_value(&event).expect("serialize");
+        assert_eq!(v["kind"], "mirrorClipboard");
+        assert_eq!(v["serial"], "S1");
+        assert_eq!(v["direction"], "device_to_host");
+        assert_eq!(v["chars"], 12);
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["truncated"], false);
+        // 载荷字段集合必须精确等于这五个——多一个 `text` 就失败。
+        let obj = v.as_object().expect("object");
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            ["chars", "direction", "kind", "ok", "serial", "truncated"]
+        );
+        assert_eq!(event.name(), event_names::MIRROR_CLIPBOARD);
+        assert_eq!(event.name(), "mirror/clipboard");
+    }
 
     #[test]
     fn group_progress_keeps_empty_message() {
@@ -310,6 +363,7 @@ mod tests {
             event_names::MIRROR_STATE,
             event_names::MIRROR_PRESENT,
             event_names::MIRROR_PAINTED,
+            event_names::MIRROR_CLIPBOARD,
             event_names::UPDATE_PROGRESS,
         ] {
             assert!(
@@ -326,7 +380,7 @@ mod tests {
         let raw = include_str!("../../../testdata/event_names.json");
         let fixture: std::collections::BTreeMap<String, String> =
             serde_json::from_str(raw).expect("fixture json");
-        let expected: [(&str, &str); 14] = [
+        let expected: [(&str, &str); 15] = [
             ("devicesChanged", event_names::DEVICES_CHANGED),
             ("deviceOffline", event_names::DEVICE_OFFLINE),
             ("deviceStatus", event_names::DEVICE_STATUS),
@@ -340,6 +394,7 @@ mod tests {
             ("mirrorState", event_names::MIRROR_STATE),
             ("mirrorPresent", event_names::MIRROR_PRESENT),
             ("mirrorPainted", event_names::MIRROR_PAINTED),
+            ("mirrorClipboard", event_names::MIRROR_CLIPBOARD),
             ("updateProgress", event_names::UPDATE_PROGRESS),
         ];
         assert_eq!(

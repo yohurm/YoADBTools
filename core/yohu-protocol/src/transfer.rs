@@ -88,6 +88,14 @@ pub enum TransferFault {
     ShellExec,
     ToolUnavailable,
     ProgressJoin,
+    /// 拖出 / 剪贴板描述符树超过条数上限。
+    TreeLimit {
+        limit: usize,
+    },
+    /// 拖出 / 剪贴板描述符树超过层数上限。
+    TreeDepth {
+        depth: u32,
+    },
 }
 
 /// 传输进度（状态迁移即发；200ms 节流预留）。

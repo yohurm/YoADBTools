@@ -13,6 +13,14 @@ pub enum IpcErrorCode {
     NotFound,
     Cancelled,
     Internal,
+    /// 系统剪贴板被别的进程占住（`OpenClipboard` 重试耗尽）。
+    ClipboardBusy,
+    /// 剪贴板里没有可粘贴的文本。
+    ClipboardEmpty,
+    /// 文本超出协议上限，已按 UTF-8 边界截断。
+    ClipboardTooLong,
+    /// 当前平台没有系统剪贴板实现。
+    ClipboardUnsupported,
 }
 
 /// 跨 IPC 的通用错误。
@@ -66,7 +74,12 @@ mod tests {
     #[test]
     fn default_shape_stays_with_owner() {
         let all = productions();
-        let lib = all.iter().find(|(name, _)| *name == "lib").unwrap().1.as_str();
+        let lib = all
+            .iter()
+            .find(|(name, _)| *name == "lib")
+            .unwrap()
+            .1
+            .as_str();
         assert!(lib.contains("fn default_true"), "bool-on owner missing");
         let lib_rest = strip_owner_line(lib, "    true");
         assert!(
@@ -115,6 +128,29 @@ mod tests {
                 }
                 assert!(!src.contains(restated), "{restated} in {name}");
             }
+        }
+    }
+
+    /// §15：四个剪贴板错误码的 wire 值是 snake_case，且前端 `error.ts` 的 `CODES` 集合一致。
+    #[test]
+    fn clipboard_error_codes_are_snake_case_and_mirrored_in_ui() {
+        use super::IpcErrorCode;
+        let pairs = [
+            (IpcErrorCode::ClipboardBusy, "clipboard_busy"),
+            (IpcErrorCode::ClipboardEmpty, "clipboard_empty"),
+            (IpcErrorCode::ClipboardTooLong, "clipboard_too_long"),
+            (IpcErrorCode::ClipboardUnsupported, "clipboard_unsupported"),
+        ];
+        for (code, wire) in pairs {
+            assert_eq!(
+                serde_json::to_value(code).expect("json"),
+                serde_json::json!(wire)
+            );
+        }
+        // 前端必须认识这四个码，否则 `decodeIpcError` 会退化成 internal。
+        let ui = include_str!("../../../ui/packages/api/src/error.ts");
+        for (_, wire) in pairs {
+            assert!(ui.contains(wire), "UI error.ts 缺 {wire}");
         }
     }
 }

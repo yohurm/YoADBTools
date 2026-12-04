@@ -12,5 +12,6 @@
   "mirrorState": "mirror/state",
   "mirrorPresent": "mirror/present",
   "mirrorPainted": "mirror/painted",
+  "mirrorClipboard": "mirror/clipboard",
   "updateProgress": "update/progress"
 }

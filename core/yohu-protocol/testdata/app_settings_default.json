@@ -26,8 +26,12 @@
   "mirror_protocol": "usb",
   "mirror_force_forward": false,
   "mirror_openh264": true,
+  "mirror_right_click": "back",
+  "mirror_middle_click": "home",
+  "mirror_clipboard_sync": true,
   "terminal_prepend_adb": false,
   "files_drop_into_folder": false,
+  "files_paste_conflict": "rename",
   "terminal_time_format": "time_millis",
   "terminal_library_expand": {
     "mode": "collapsed",

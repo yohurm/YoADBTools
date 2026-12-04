@@ -39,6 +39,17 @@ pub enum LogLineLayout {
     Wrap,
 }
 
+/// 粘贴落点已存在时的策略。两种都不覆盖（ADR-v6-051 §6.3）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PasteConflict {
+    /// 同名加 ` (1)` / ` (2)` 后缀（上限 64 次）。默认。
+    #[default]
+    Rename,
+    /// 记 `PasteSkip` 并继续下一条，终态 toast 点名。
+    Skip,
+}
+
 /// 日志清单显示哪些元数据列（消息列始终显示）。
 /// 缺字段回落 Default：对齐官方 STANDARD（UID 关，PID+TID / AppName 开）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,12 +143,24 @@ pub struct AppSettings {
     /// Linux 没有 H.264 VLD 时，是否 `dlopen` 单独下载的 Cisco OpenH264。立即生效；默认开。
     #[serde(default = "crate::default_true")]
     pub mirror_openh264: bool,
+    /// 投屏右键语义（ADR-v6-052）。立即生效；默认 `back`。
+    #[serde(default)]
+    pub mirror_right_click: MirrorRightClick,
+    /// 投屏中键语义（ADR-v6-052）。立即生效；默认 `home`。
+    #[serde(default)]
+    pub mirror_middle_click: MirrorMiddleClick,
+    /// 设备 → 本机文本剪贴板同步（ADR-v6-052）。立即生效；默认开。
+    #[serde(default = "crate::default_true")]
+    pub mirror_clipboard_sync: bool,
     /// 终端输入默认在命令前加上 `adb`。立即生效；默认关。
     #[serde(default)]
     pub terminal_prepend_adb: bool,
     /// 拖入时指向目录行。立即生效；默认关（进当前目录）。
     #[serde(default)]
     pub files_drop_into_folder: bool,
+    /// 粘贴落点已存在时的策略。立即生效；默认改名（`a (1).txt`）。两种都不覆盖。
+    #[serde(default)]
+    pub files_paste_conflict: PasteConflict,
     /// 终端 IO 行时间显示形状。立即生效；默认时分秒.毫秒。
     #[serde(default)]
     pub terminal_time_format: TerminalTimeFormat,
@@ -157,6 +180,32 @@ pub enum MirrorProtocol {
     #[default]
     Usb,
     Wifi,
+}
+
+/// 投屏右键语义（ADR-v6-052）。默认 `back`。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MirrorRightClick {
+    /// `BACK_OR_SCREEN_ON`（Android 的「返回」语义）。
+    #[default]
+    Back,
+    /// 转发次级按钮（`BUTTON_SECONDARY`）。
+    Forward,
+    /// 什么都不做。
+    None,
+}
+
+/// 投屏中键语义（ADR-v6-052）。默认 `home`。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MirrorMiddleClick {
+    /// 注入 HOME。
+    #[default]
+    Home,
+    /// 转发三级按钮（`BUTTON_TERTIARY`）。
+    Forward,
+    /// 什么都不做。
+    None,
 }
 
 /// 墙钟显示形状。终端默认 time_millis；日志默认 datetime_millis。行上存完整墙钟，展示投影。
@@ -254,8 +303,12 @@ impl Default for AppSettings {
             mirror_protocol: MirrorProtocol::default(),
             mirror_force_forward: false,
             mirror_openh264: crate::default_true(),
+            mirror_right_click: MirrorRightClick::default(),
+            mirror_middle_click: MirrorMiddleClick::default(),
+            mirror_clipboard_sync: crate::default_true(),
             terminal_prepend_adb: false,
             files_drop_into_folder: false,
+            files_paste_conflict: PasteConflict::default(),
             terminal_time_format: TerminalTimeFormat::default(),
             terminal_library_expand: LibraryExpand::default(),
         }
@@ -285,8 +338,12 @@ pub enum SettingKey {
     MirrorProtocol,
     MirrorForceForward,
     MirrorOpenh264,
+    MirrorRightClick,
+    MirrorMiddleClick,
+    MirrorClipboardSync,
     TerminalPrependAdb,
     FilesDropIntoFolder,
+    FilesPasteConflict,
     TerminalTimeFormat,
     TerminalLibraryExpand,
 }
@@ -314,8 +371,12 @@ impl SettingKey {
             SettingKey::MirrorProtocol => "mirror_protocol",
             SettingKey::MirrorForceForward => "mirror_force_forward",
             SettingKey::MirrorOpenh264 => "mirror_openh264",
+            SettingKey::MirrorRightClick => "mirror_right_click",
+            SettingKey::MirrorMiddleClick => "mirror_middle_click",
+            SettingKey::MirrorClipboardSync => "mirror_clipboard_sync",
             SettingKey::TerminalPrependAdb => "terminal_prepend_adb",
             SettingKey::FilesDropIntoFolder => "files_drop_into_folder",
+            SettingKey::FilesPasteConflict => "files_paste_conflict",
             SettingKey::TerminalTimeFormat => "terminal_time_format",
             SettingKey::TerminalLibraryExpand => "terminal_library_expand",
         }
@@ -345,8 +406,12 @@ mod tests {
         assert_eq!(s.mirror_protocol, MirrorProtocol::Usb);
         assert!(!s.mirror_force_forward);
         assert!(s.mirror_openh264);
+        assert_eq!(s.mirror_right_click, MirrorRightClick::Back);
+        assert_eq!(s.mirror_middle_click, MirrorMiddleClick::Home);
+        assert!(s.mirror_clipboard_sync);
         assert!(!s.terminal_prepend_adb);
         assert!(!s.files_drop_into_folder);
+        assert_eq!(s.files_paste_conflict, PasteConflict::Rename);
         assert_eq!(s.terminal_time_format, TerminalTimeFormat::TimeMillis);
         assert_eq!(s.log_time_format, TerminalTimeFormat::DatetimeMillis);
         assert_eq!(s.terminal_library_expand, LibraryExpand::default());
@@ -438,8 +503,12 @@ mod tests {
             SettingKey::MirrorProtocol,
             SettingKey::MirrorForceForward,
             SettingKey::MirrorOpenh264,
+            SettingKey::MirrorRightClick,
+            SettingKey::MirrorMiddleClick,
+            SettingKey::MirrorClipboardSync,
             SettingKey::TerminalPrependAdb,
             SettingKey::FilesDropIntoFolder,
+            SettingKey::FilesPasteConflict,
             SettingKey::TerminalTimeFormat,
             SettingKey::TerminalLibraryExpand,
         ];
