@@ -21,6 +21,8 @@ import {
   type Density,
   type DialogPick,
   type LibraryExpand,
+  type MirrorMiddleClick,
+  type MirrorRightClick,
   type SettingKey,
   type TerminalTimeFormat,
   type Theme,
@@ -54,6 +56,20 @@ const THEME_OPTIONS: { value: Theme; label: string }[] = [
 const DENSITY_OPTIONS: { value: Density; label: string }[] = [
   { value: "comfortable", label: "舒适" },
   { value: "compact", label: "紧凑" },
+];
+
+/** 右键策略。`back` = 灭屏则点亮，否则返回。 */
+const RIGHT_CLICK_OPTIONS: { value: MirrorRightClick; label: string }[] = [
+  { value: "back", label: "返回（灭屏则点亮）" },
+  { value: "forward", label: "转发次级按钮" },
+  { value: "none", label: "忽略" },
+];
+
+/** 中键策略。 */
+const MIDDLE_CLICK_OPTIONS: { value: MirrorMiddleClick; label: string }[] = [
+  { value: "home", label: "Home" },
+  { value: "forward", label: "转发次级按钮" },
+  { value: "none", label: "忽略" },
 ];
 
 const CLOCK_FORMAT_LABEL: Record<TerminalTimeFormat, string> = {
@@ -443,6 +459,39 @@ export function SettingsForm(props: {
             ariaLabel="OpenH264 Video Codec provided by Cisco Systems, Inc."
             checked={settingsStore.state.mirror_openh264}
             onChange={(v) => props.save("mirror_openh264", v, savedNow())}
+          />
+        </YoFormRow>
+        <YoFormRow
+          title="鼠标右键"
+          description="在投屏画面上点右键。默认「返回」＝灭屏时点亮、否则返回；按住 Shift 点右键总是转发原始次级按钮。"
+          note={<EffectBadge text={immediateCopy()} />}
+        >
+          <YoSelect
+            options={RIGHT_CLICK_OPTIONS}
+            value={settingsStore.state.mirror_right_click}
+            onChange={(v) => props.save("mirror_right_click", v, savedNow())}
+          />
+        </YoFormRow>
+        <YoFormRow
+          title="鼠标中键"
+          description="默认「Home」。按住 Shift 点中键总是转发原始按钮。"
+          note={<EffectBadge text={immediateCopy()} />}
+        >
+          <YoSelect
+            options={MIDDLE_CLICK_OPTIONS}
+            value={settingsStore.state.mirror_middle_click}
+            onChange={(v) => props.save("mirror_middle_click", v, savedNow())}
+          />
+        </YoFormRow>
+        <YoFormRow
+          title="同步设备文本剪贴板"
+          description="在设备上复制文字时，自动写入本机剪贴板。只在投屏画面激活时同步；内容相同不重复写。"
+          note={<EffectBadge text={immediateCopy()} />}
+        >
+          <YoSwitch
+            ariaLabel="同步设备文本剪贴板"
+            checked={settingsStore.state.mirror_clipboard_sync}
+            onChange={(v) => props.save("mirror_clipboard_sync", v, savedNow())}
           />
         </YoFormRow>
       </YoPanel>
