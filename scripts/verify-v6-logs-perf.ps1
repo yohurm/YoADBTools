@@ -1,4 +1,4 @@
-# Yohu ADB Tools v6 — 日志性能验收（需设备在线；真机桌面会话运行）
+﻿# Yohu ADB Tools v6 — 日志性能验收（需设备在线；真机桌面会话运行）
 # 用法（应用需关闭）：
 #   powershell -ExecutionPolicy Bypass -File scripts/verify-v6-logs-perf.ps1
 # 目标：默认 10 万行缓冲 + 3 会话；界面只持当前页，交互不掉帧。

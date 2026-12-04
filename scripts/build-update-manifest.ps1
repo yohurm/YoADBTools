@@ -1,4 +1,4 @@
-# Build update-manifest.json for GitHub Releases (static check path, no REST API).
+﻿# Build update-manifest.json for GitHub Releases (static check path, no REST API).
 # Platform keys match yohu-update::github::manifest::platform_manifest_key.
 # Multi-platform CI/Release prefers scripts/build-update-manifest.sh.
 param(

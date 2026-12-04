@@ -1,4 +1,4 @@
-# Yohu ADB Tools v6 — sidecar scrcpy-server 准备
+﻿# Yohu ADB Tools v6 — sidecar scrcpy-server 准备
 # tools/scrcpy-server 被 .gitignore 排除（官方二进制不入库）。
 # 本脚本从 Genymobile/scrcpy v4.1 Release 下载官方 server（与协议钉死版本一致）。
 # 用法：

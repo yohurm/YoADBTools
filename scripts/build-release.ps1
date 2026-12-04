@@ -1,4 +1,4 @@
-# Yohu ADB Tools v6 — 发布构建（NSIS 安装包）
+﻿# Yohu ADB Tools v6 — 发布构建（NSIS 安装包）
 # 用法（真机）：
 #   powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1
 # 前置：

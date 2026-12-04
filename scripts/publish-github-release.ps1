@@ -1,4 +1,4 @@
-# 把已有 NSIS 安装包挂到 GitHub Release（本机上传，CI 请走 .github/workflows/release.yml）。
+﻿# 把已有 NSIS 安装包挂到 GitHub Release（本机上传，CI 请走 .github/workflows/release.yml）。
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File scripts/publish-github-release.ps1 -Tag v0.1.1
 # 前置：

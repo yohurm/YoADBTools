@@ -1,4 +1,4 @@
-# Yohu ADB Tools v6 — UIA 驱动 WebView2 无障碍树的共享助手
+﻿# Yohu ADB Tools v6 — UIA 驱动 WebView2 无障碍树的共享助手
 # 供 scripts/verify-v6-real.ps1 与 scripts/verify-v6-e2e.ps1 用 dot-source 复用。
 # 仅重构：从两个脚本抽出完全相同的函数，行为不变（函数语义等价，错误消息统一为英文）。
 #

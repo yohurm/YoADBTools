@@ -1,4 +1,4 @@
-# Yohu ADB Tools v6 — 真机端到端联调（Windows UIA 驱动 WebView2 + 真实 adb 设备）
+﻿# Yohu ADB Tools v6 — 真机端到端联调（Windows UIA 驱动 WebView2 + 真实 adb 设备）
 # 用法（应用需关闭；必须 cargo tauri build --no-bundle，不要用裸 cargo build --release）：
 #   $env:CARGO_TARGET_DIR = "E:\GithubGallery\Windows-YoADBTools\target"
 #   powershell -ExecutionPolicy Bypass -File scripts/verify-v6-real.ps1

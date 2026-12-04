@@ -1,4 +1,4 @@
-# Yohu ADB Tools v6 — 无真机端到端联调（Windows UIA 驱动 WebView2 无障碍树 + fake-adb 模拟设备）
+﻿# Yohu ADB Tools v6 — 无真机端到端联调（Windows UIA 驱动 WebView2 无障碍树 + fake-adb 模拟设备）
 # 用法（应用需关闭；需先 cargo build --workspace 与 cargo tauri build --no-bundle）：
 #   powershell -ExecutionPolicy Bypass -File scripts/verify-v6-e2e.ps1
 # 覆盖：设备扫描（假设备在线）/ 终端（库加载/执行判定）/ 文件（浏览列表）/
