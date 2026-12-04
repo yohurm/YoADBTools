@@ -5,8 +5,8 @@ use tauri::State;
 use crate::commands::{ipc_mirror, ipc_present, ipc_session};
 use crate::state::AppState;
 use yohu_protocol::{
-    IpcError, MirrorInjectRequest, MirrorLayout, MirrorPointer, MirrorScreenshotRequest,
-    MirrorSessionSnapshot, MirrorStart, MirrorStartRequest,
+    IpcError, MirrorInputBatch, MirrorLayout, MirrorScreenshotRequest, MirrorSessionSnapshot,
+    MirrorStart, MirrorStartRequest,
 };
 
 #[tauri::command(rename = "mirror.start")]
@@ -27,17 +27,39 @@ pub async fn mirror_stop(state: State<'_, AppState>, serial: String) -> Result<(
     Ok(())
 }
 
-#[tauri::command(rename = "mirror.inject")]
-pub async fn mirror_inject(
+/// 唯一输入入口（ADR-v6-052）：一帧一包，语义事件由壳翻译成控制字节。
+///
+/// 世代不符或 `0` → 整批丢弃并回 `Ok`（UI 的帧必然迟到，报错只会刷屏）。
+#[tauri::command(rename = "mirror.input")]
+pub async fn mirror_input(
     state: State<'_, AppState>,
-    req: MirrorInjectRequest,
+    req: MirrorInputBatch,
 ) -> Result<(), IpcError> {
+    // 契约守卫（P0-g）：空批与超长批都不注入、不 panic，只记 warn。
+    if req.events.is_empty() {
+        tracing::warn!(serial = %req.serial, "空输入批次，已丢弃");
+        return Ok(());
+    }
+    if req.events.len() > yohu_protocol::mirror::INPUT_BATCH_MAX {
+        tracing::warn!(
+            serial = %req.serial,
+            len = req.events.len(),
+            max = yohu_protocol::mirror::INPUT_BATCH_MAX,
+            "输入批次超过上限，整批丢弃"
+        );
+        return Ok(());
+    }
     state.require_online(&req.serial).map_err(ipc_session)?;
-    state
-        .mirror
-        .inject(&req.serial, req.message)
-        .await
-        .map_err(ipc_mirror)
+    // 世代校验：`0` 或与当前会话不符即丢（呈现层还会再按 `stage_serial` 挡一次）。
+    let matches = state.mirror.session_rows().into_iter().any(|row| {
+        row.serial == req.serial && req.generation != 0 && row.generation == req.generation
+    });
+    if !matches {
+        tracing::debug!(serial = %req.serial, generation = req.generation, "输入批次世代不符，整批丢弃");
+        return Ok(());
+    }
+    state.present.input(&req.serial, req.generation, req.events);
+    Ok(())
 }
 
 #[tauri::command(rename = "mirror.closeControl")]
@@ -48,6 +70,35 @@ pub async fn mirror_close_control(
     state.mirror.close_control(&serial).map_err(ipc_mirror)?;
     state.mirror.republish(&serial).await;
     Ok(())
+}
+
+/// 本机 → 设备：读本机剪贴板 → `SET_CLIPBOARD(paste=false)` + 转发 `Ctrl+V`（只粘一次）。
+#[tauri::command(rename = "mirror.clipboard.paste")]
+pub async fn mirror_clipboard_paste(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    serial: String,
+) -> Result<crate::mirror_clipboard::PasteOutcome, IpcError> {
+    state.require_online(&serial).map_err(ipc_session)?;
+    crate::mirror_clipboard::paste(&app, &state, &serial)
+        .await
+        .map_err(crate::ipc_map::ipc_clipboard)
+}
+
+/// 把**指定文本**送进设备并粘贴一次（ADR-v6-052）。
+///
+/// UI 捕获到非 ASCII（CJK / emoji）时走这条：`INJECT_TEXT` 送不了这些字形，
+/// 而读本机剪贴板会粘出上一次复制的东西——所以正文由调用方带来。
+#[tauri::command(rename = "mirror.clipboard.send")]
+pub async fn mirror_clipboard_send(
+    state: State<'_, AppState>,
+    serial: String,
+    text: String,
+) -> Result<crate::mirror_clipboard::PasteOutcome, IpcError> {
+    state.require_online(&serial).map_err(ipc_session)?;
+    crate::mirror_clipboard::send(&state, &serial, &text)
+        .await
+        .map_err(crate::ipc_map::ipc_clipboard)
 }
 
 #[tauri::command(rename = "mirror.present.setActive")]
@@ -68,16 +119,8 @@ pub async fn mirror_layout(state: State<'_, AppState>, req: MirrorLayout) -> Res
 
 /// 当前投屏投影。hydrate 读一次；之后只信 `mirror/state` 与 `mirror/painted`。
 #[tauri::command(rename = "mirror.session")]
-pub fn mirror_session(
-    state: State<'_, AppState>,
-) -> Result<Vec<MirrorSessionSnapshot>, IpcError> {
+pub fn mirror_session(state: State<'_, AppState>) -> Result<Vec<MirrorSessionSnapshot>, IpcError> {
     Ok(crate::mirror_sessions::snapshot(&state))
-}
-
-#[tauri::command(rename = "mirror.pointer")]
-pub fn mirror_pointer(state: State<'_, AppState>, req: MirrorPointer) -> Result<(), IpcError> {
-    state.present.pointer(req);
-    Ok(())
 }
 
 #[tauri::command(rename = "mirror.screenshot")]

@@ -122,6 +122,51 @@ pub fn spawn(app: AppHandle, req: TransferRequest, direction: Direction) -> u32 
     id
 }
 
+/// 不登记任务中心的传输（粘贴内部逐文件用，ADR-v6-051 §6.2）。
+///
+/// 共用 allocate / spec / release / finish，只少一次 `tasks.register`：
+/// 粘贴是「一次用户动作」，任务中心不该被 N 条内部传输刷屏；
+/// `transfer/progress` 仍按文件粒度发。
+pub async fn run_untracked(
+    state: &AppState,
+    req: TransferRequest,
+    direction: Direction,
+    cancel: CancellationToken,
+) -> Result<u32, FileError> {
+    let (id, merged_cancel) = {
+        let (id, allocated) = state.transfer_runs.allocate();
+        // 外部取消令牌与自分配令牌合并：任一取消即停。
+        let merged = CancellationToken::new();
+        let merged_child = merged.clone();
+        let allocated_child = allocated.clone();
+        let outer = cancel.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = allocated_child.cancelled() => merged_child.cancel(),
+                _ = outer.cancelled() => {
+                    allocated_child.cancel();
+                    merged_child.cancel();
+                }
+            }
+        });
+        (id, merged)
+    };
+    let spec = yohu_files::TransferSpec {
+        id,
+        serial: req.serial.clone(),
+        direction,
+        local: req.local.clone(),
+        remote: req.remote.clone(),
+        expected_bytes: req.expected_bytes,
+    };
+    let result = state
+        .transfers
+        .run(spec, merged_cancel, state.event_tx.clone())
+        .await;
+    state.transfer_runs.release(id);
+    result.map(|_bytes| id)
+}
+
 pub fn cancel(state: &AppState, id: u32) {
     state.transfer_runs.cancel(id);
 }

@@ -26,7 +26,11 @@ impl Sps {
     pub fn display_size(&self) -> (u32, u32) {
         let coded_w = (self.pic_width_in_mbs_minus1 + 1) * 16;
         let map_h = (self.pic_height_in_map_units_minus1 + 1) * 16;
-        let coded_h = if self.frame_mbs_only_flag { map_h } else { map_h * 2 };
+        let coded_h = if self.frame_mbs_only_flag {
+            map_h
+        } else {
+            map_h * 2
+        };
         let (sub_x, sub_y) = match self.chroma_format_idc {
             1 => (2, 2),
             2 => (2, 1),
@@ -41,7 +45,11 @@ impl Sps {
     pub fn coded_size(&self) -> (u32, u32) {
         let w = (self.pic_width_in_mbs_minus1 + 1) * 16;
         let map_h = (self.pic_height_in_map_units_minus1 + 1) * 16;
-        let h = if self.frame_mbs_only_flag { map_h } else { map_h * 2 };
+        let h = if self.frame_mbs_only_flag {
+            map_h
+        } else {
+            map_h * 2
+        };
         (w, h)
     }
 }
@@ -170,13 +178,16 @@ pub fn annexb_nals(data: &[u8]) -> Vec<&[u8]> {
     }
     let mut nals = Vec::new();
     for (idx, start) in starts.iter().copied().enumerate() {
-        let end = starts.get(idx + 1).map(|next| {
-            if *next >= 4 && data.get(*next - 4..*next) == Some(&[0, 0, 0, 1]) {
-                *next - 4
-            } else {
-                *next - 3
-            }
-        }).unwrap_or(data.len());
+        let end = starts
+            .get(idx + 1)
+            .map(|next| {
+                if *next >= 4 && data.get(*next - 4..*next) == Some(&[0, 0, 0, 1]) {
+                    *next - 4
+                } else {
+                    *next - 3
+                }
+            })
+            .unwrap_or(data.len());
         if start < end {
             nals.push(&data[start..end]);
         }
@@ -496,7 +507,8 @@ mod tests {
         assert_eq!(sps.display_size(), (32, 32));
         let pps = parse_pps(nals.iter().find(|n| n[0] & 0x1f == 8).unwrap()).unwrap();
         assert!(!pps.entropy_coding_mode_flag);
-        let slice = parse_slice(nals.iter().find(|n| n[0] & 0x1f == 5).unwrap(), &sps, &pps).unwrap();
+        let slice =
+            parse_slice(nals.iter().find(|n| n[0] & 0x1f == 5).unwrap(), &sps, &pps).unwrap();
         assert_eq!(slice.nal_unit_type, 5);
         assert!(slice.header_bits > 8);
     }

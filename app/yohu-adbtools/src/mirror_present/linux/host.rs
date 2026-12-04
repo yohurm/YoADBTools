@@ -6,10 +6,10 @@ use std::time::Instant;
 use tokio::sync::mpsc as tokio_mpsc;
 use yohu_mirror::MirrorService;
 use yohu_motion::MotionSpec;
-use yohu_protocol::{AppEvent, MirrorLayout, MirrorPointerKind};
+use yohu_protocol::{AppEvent, MirrorLayout, MirrorPointerPhase};
 
 use super::super::backend::{bind_after_frame, publish_bind, PresentBind};
-use super::super::control_hand::{deliver_pointer, lift_press, lift_without_control, ControlHand};
+use super::super::input::InputMachine;
 use super::super::present_beat::{
     open_pipe, present_miss, release_pipe, settle_presented_frame, PresentBeat,
 };
@@ -145,7 +145,7 @@ pub fn page_argb(dark: bool) -> u32 {
 pub struct Host {
     pub stage: Stage,
     last_yuv: Option<OwnedYuv>,
-    hand: ControlHand,
+    hand: InputMachine,
     beat: PresentBeat,
     event_tx: tokio_mpsc::Sender<AppEvent>,
     bind: Arc<Mutex<PresentBind>>,
@@ -164,7 +164,7 @@ impl Host {
         Self {
             stage: Stage::new(serial),
             last_yuv: None,
-            hand: ControlHand::new(mirror),
+            hand: InputMachine::new(mirror),
             beat: PresentBeat::new(),
             event_tx,
             bind,
@@ -177,7 +177,7 @@ impl Host {
     pub fn apply_layout(&mut self, layout: &MirrorLayout) {
         self.stage.apply_layout(layout);
         self.stage.set_host_size(layout.width, layout.height);
-        lift_without_control(&self.stage, &mut self.hand);
+        self.hand.lift_without_control(&self.stage);
         if self.stage.has_frame() {
             self.publish(bind_after_frame(!self.stage.shows_video()));
         }
@@ -308,12 +308,42 @@ impl Host {
         }
     }
 
-    pub fn handle_wire_pointer(&mut self, kind: MirrorPointerKind, x: i32, y: i32) {
-        deliver_pointer(&self.stage, &mut self.hand, kind, x, y);
+    /// 一批语义输入（`mirror.input` 的落点）。
+    ///
+    /// **世代对账在这里**（唯一处）：`serial` 不符或 `generation` 为 0 / 与 `Stage`
+    /// 不符，整批丢弃并记 debug——不拆分、不重排、不跨批搬移。
+    pub fn handle_input(
+        &mut self,
+        serial: &str,
+        generation: u64,
+        events: &[yohu_protocol::MirrorInputEvent],
+    ) {
+        if self.stage.serial != serial {
+            tracing::debug!(serial, stage = %self.stage.serial, "输入批次 serial 不符，整批丢弃");
+            return;
+        }
+        if generation == 0 || generation != self.stage.generation {
+            tracing::debug!(
+                serial,
+                generation,
+                stage_generation = self.stage.generation,
+                "输入批次世代不符，整批丢弃"
+            );
+            return;
+        }
+        let target = InputMachine::target_of(&self.stage);
+        self.hand.apply_batch(serial, events, target);
+    }
+
+    /// 设置热更新：右键 / 中键策略。
+    pub fn set_input_mapping(&mut self, bits: u8) {
+        self.hand
+            .set_mapping(super::super::input::mapping::InputMapping::from_bits(bits));
     }
 
     pub fn end_press(&mut self) {
-        lift_press(&self.stage, &mut self.hand);
+        let serial = self.stage.serial.clone();
+        self.hand.lift_all(&serial);
     }
 
     pub fn paint_source(&self) -> Option<&OwnedYuv> {

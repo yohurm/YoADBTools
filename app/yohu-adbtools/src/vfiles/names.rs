@@ -1,4 +1,6 @@
 //! Windows 文件名过滤：非法字符、尾空格/点、保留设备名不进 FILEDESCRIPTOR。
+//!
+//! 拖出与剪贴板共用（ADR-v6-051）。`FILEDESCRIPTORW.cFileName` 只认 `\` 分段。
 #![cfg_attr(not(windows), allow(dead_code))]
 
 const RESERVED: &[&str] = &[
@@ -126,10 +128,7 @@ mod tests {
         assert!(!windows_relative_ok(&over));
         assert_eq!(
             host_relative("DCIM\\Camera\\x.png"),
-            format!(
-                "DCIM{sep}Camera{sep}x.png",
-                sep = std::path::MAIN_SEPARATOR
-            )
+            format!("DCIM{sep}Camera{sep}x.png", sep = std::path::MAIN_SEPARATOR)
         );
     }
 
@@ -145,21 +144,31 @@ mod tests {
     }
 
     #[test]
-    fn dnd_live_lock_sentence_once() {
-        let owner = "self.items.lock().expect(\"dnd live\")";
-        let needle = "dnd live";
+    fn vfiles_live_lock_sentence_once() {
+        let owner = "self.items.lock().expect(\"vfiles live\")";
+        let needle = "vfiles live";
         let root = include_str!("mod.rs");
         let ole = include_str!("ole.rs");
-        let scanned = format!("{root}{ole}").replacen(owner, "", 1);
+        // 两个文件各自的测试模块都提到这个串，先剥掉再数。
+        let strip = |src: &'static str| -> String {
+            src.split_once("mod tests")
+                .map(|(head, _)| head.to_string())
+                .unwrap_or_else(|| src.to_string())
+        };
+        let scanned = format!("{}{}", strip(root), strip(ole)).replacen(owner, "", 1);
         assert!(!scanned.contains(needle), "{needle}");
     }
 
     #[test]
-    fn dnd_inner_lock_sentence_once() {
-        let owner = "self.inner.lock().expect(\"dnd lock\")";
-        let needle = "dnd lock";
+    fn vfiles_inner_lock_sentence_once() {
+        let owner = "self.inner.lock().expect(\"vfiles lock\")";
+        let needle = "vfiles lock";
         let ole = include_str!("ole.rs");
-        let scanned = ole.replacen(owner, "", 1);
+        let body = ole
+            .split_once("mod tests")
+            .map(|(head, _)| head)
+            .unwrap_or(ole);
+        let scanned = body.replacen(owner, "", 1);
         assert!(!scanned.contains(needle), "{needle}");
     }
 

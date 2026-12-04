@@ -12,7 +12,8 @@ use yohu_protocol::AppEvent;
 
 use super::super::annexb::{begin_feed, note_decode_beat, select_live_frames, DecodeSeatKind};
 use super::super::backend::{
-    bind_after_pipe, poll_ready, poll_timeout, Cmd, PresentBind, SurfacePoll,
+    bind_after_pipe, poll_input_ready, poll_ready, poll_timeout, Cmd, InputBatch, InputChan,
+    InputPoll, PresentBind, SurfacePoll,
 };
 use super::super::scale::Letterbox;
 use super::color::scale_bgra;
@@ -31,8 +32,9 @@ pub fn spawn_surface(
     bind: Arc<Mutex<PresentBind>>,
     openh264_on: Arc<AtomicBool>,
     openh264_dir: PathBuf,
-) -> Sender<Cmd> {
+) -> (Sender<Cmd>, InputChan) {
     let (tx, rx) = mpsc::channel::<Cmd>();
+    let (input, input_rx) = InputChan::new(tx.clone());
     let name = crate::mirror_present::present_thread_name(&serial);
     let boot = Boot {
         serial,
@@ -44,11 +46,11 @@ pub fn spawn_surface(
         openh264_dir,
     };
     crate::mirror_present::spawn_present_thread(name, move || {
-        if let Err(e) = run_loop(boot, rx) {
+        if let Err(e) = run_loop(boot, rx, input_rx) {
             crate::mirror_present::present_beat::log_present_exit(&e);
         }
     });
-    tx
+    (tx, input)
 }
 
 struct Boot {
@@ -82,7 +84,7 @@ struct Live {
     shared: Arc<widget::Shared>,
 }
 
-fn run_loop(boot: Boot, rx: Receiver<Cmd>) -> Result<(), String> {
+fn run_loop(boot: Boot, rx: Receiver<Cmd>, input_rx: Receiver<InputBatch>) -> Result<(), String> {
     let xid = Arc::new(AtomicU64::new(0));
     let shared = widget::shared(Arc::clone(&xid));
     widget::boot(boot.owner, Arc::clone(&shared));
@@ -115,6 +117,10 @@ fn run_loop(boot: Boot, rx: Receiver<Cmd>) -> Result<(), String> {
             SurfacePoll::Stop => break,
             SurfacePoll::Ready(cmd) => live.dispatch(cmd),
             SurfacePoll::Idle => {}
+        }
+        // 双通道合流：输入先排空（高频、可丢），再排 Cmd（低频、不可丢）。
+        if !live.drain_input(&input_rx) {
+            break;
         }
         if !live.drain(&rx) {
             break;
@@ -176,8 +182,16 @@ impl Live {
                 let result = crate::mirror_present::lock_present(&self.host).screenshot(&path);
                 let _ = reply.send(result);
             }
-            Cmd::Pointer { kind, x, y } => {
-                crate::mirror_present::lock_present(&self.host).handle_wire_pointer(kind, x, y);
+            Cmd::Input {
+                serial,
+                generation,
+                events,
+            } => {
+                crate::mirror_present::lock_present(&self.host)
+                    .handle_input(&serial, generation, &events);
+            }
+            Cmd::SetInputMapping(bits) => {
+                crate::mirror_present::lock_present(&self.host).set_input_mapping(bits);
             }
             Cmd::Shutdown => {}
         }
@@ -189,6 +203,22 @@ impl Live {
                 SurfacePoll::Stop => return false,
                 SurfacePoll::Idle => return true,
                 SurfacePoll::Ready(cmd) => self.dispatch(cmd),
+            }
+        }
+    }
+
+    fn drain_input(&mut self, rx: &Receiver<InputBatch>) -> bool {
+        loop {
+            match poll_input_ready(rx.try_recv()) {
+                InputPoll::Stop => return false,
+                InputPoll::Idle => return true,
+                InputPoll::Ready(batch) => {
+                    crate::mirror_present::lock_present(&self.host).handle_input(
+                        &batch.serial,
+                        batch.generation,
+                        &batch.events,
+                    );
+                }
             }
         }
     }

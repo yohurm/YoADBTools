@@ -58,9 +58,12 @@ pub struct AppState {
     pub transfer_runs: TransferRuns,
     pub update_runs: UpdateRuns,
     pub browse_runs: BrowseRuns,
+    pub paste_jobs: crate::paste_runs::PasteJobs,
     pub catalog_gate: tokio::sync::Mutex<Option<CatalogWatch>>,
     /// 进行中的 OpenH264 下载。关掉开关时取走并取消。启动时不会往这里放任务。
     pub openh264_acquire: tokio::sync::Mutex<Option<Arc<CancellationToken>>>,
+    /// 当前剪贴板对象持有者（ADR-v6-051 §5.1）。新复制替换旧的；退出提交时取走。
+    pub clipboard_owner: Mutex<Option<crate::clipboard::ClipboardOwner>>,
 }
 
 impl AppState {
@@ -78,5 +81,36 @@ impl AppState {
     pub fn require_online_many(&self, serials: &[String]) -> Result<(), DeviceSessionError> {
         let devices = self.lock_devices();
         assert_targets_online(serials, &devices)
+    }
+
+    /// 取当前设置快照（调用方只读）。
+    pub fn settings_snapshot(&self) -> yohu_protocol::AppSettings {
+        self.settings.snapshot()
+    }
+
+    /// 尽力投递一条 AppEvent（不阻塞：下游队列满就丢，事件不是真相源）。
+    pub fn emit_event(&self, event: yohu_protocol::AppEvent) {
+        let _ = self.event_tx.try_send(event);
+    }
+
+    /// 替换剪贴板持有者，返回旧对象（调用方决定是否清理）。
+    ///
+    /// 同一时间只能有一个复制（UDMF 规范），所以是单槽。
+    pub fn swap_clipboard_owner(
+        &self,
+        next: crate::clipboard::ClipboardOwner,
+    ) -> Option<crate::clipboard::ClipboardOwner> {
+        self.clipboard_owner
+            .lock()
+            .expect("clipboard lock poisoned")
+            .replace(next)
+    }
+
+    /// 取走持有者（退出提交用）。取走后不再持有，`Drop` 时按平台决定清目录。
+    pub fn take_clipboard_owner(&self) -> Option<crate::clipboard::ClipboardOwner> {
+        self.clipboard_owner
+            .lock()
+            .expect("clipboard lock poisoned")
+            .take()
     }
 }

@@ -60,9 +60,13 @@ pub(crate) fn parse_ps_row(line: &str) -> Option<ProcRow> {
 }
 
 /// 关窗之后调用。设置 flush 在收敛或强杀之后。
+///
+/// 剪贴板提交（ADR-v6-051 §5.3）在 adb 收敛**之前**：它要用 `transfer_runs` 拉未物化条目，
+/// 而那是 adb 子进程。UDMF 规范要求退出前提交延迟数据，所以给它 3s 预算（内部自带超时）。
 pub fn shutdown(state: &AppState) {
     state.root_cancel.cancel();
     state.present.shutdown();
+    crate::clipboard::commit_on_exit(state);
     let parent = std::process::id();
     let started = Instant::now();
     tauri::async_runtime::block_on(async {
@@ -86,6 +90,7 @@ pub fn shutdown(state: &AppState) {
         tracing::warn!("退出时保存设置失败: {e}");
     }
     crate::dnd::cleanup_stale(&state.paths.drag_out_dir());
+    crate::clipboard::cleanup_stale(&state.paths.clipboard_dir());
 }
 
 fn snapshot_processes() -> Vec<ProcRow> {

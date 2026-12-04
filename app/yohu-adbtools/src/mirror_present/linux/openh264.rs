@@ -58,13 +58,8 @@ pub struct OpenH264Decoder {
     obj: *mut c_void,
 }
 
-type DecodeFn = unsafe extern "C" fn(
-    *mut c_void,
-    *const u8,
-    i32,
-    *mut *mut u8,
-    *mut BufferInfo,
-) -> i32;
+type DecodeFn =
+    unsafe extern "C" fn(*mut c_void, *const u8, i32, *mut *mut u8, *mut BufferInfo) -> i32;
 
 struct Lib(*mut c_void);
 
@@ -88,7 +83,8 @@ impl OpenH264Decoder {
     pub fn open(extra_dir: &Path) -> Result<Self, String> {
         let lib = load_library(extra_dir)?;
         unsafe {
-            let create: unsafe extern "C" fn(*mut *mut c_void) -> i64 = lib.sym(b"WelsCreateDecoder\0")?;
+            let create: unsafe extern "C" fn(*mut *mut c_void) -> i64 =
+                lib.sym(b"WelsCreateDecoder\0")?;
             let destroy: unsafe extern "C" fn(*mut c_void) = lib.sym(b"WelsDestroyDecoder\0")?;
             let mut obj = std::ptr::null_mut();
             let rc = create(&mut obj);
@@ -98,7 +94,8 @@ impl OpenH264Decoder {
             let mut param = [0u8; 32];
             param[24..28].copy_from_slice(&8u32.to_ne_bytes());
             let init = vmethod(obj, 0);
-            let init: unsafe extern "C" fn(*mut c_void, *const u8) -> i64 = std::mem::transmute(init);
+            let init: unsafe extern "C" fn(*mut c_void, *const u8) -> i64 =
+                std::mem::transmute(init);
             let irc = init(obj, param.as_ptr());
             if irc != 0 {
                 destroy(obj);

@@ -7,6 +7,7 @@
 
 mod browse_runs;
 mod capture_runs;
+mod clipboard;
 mod commands;
 mod device_catalog;
 mod dnd;
@@ -17,6 +18,7 @@ mod ipc_map;
 mod ipc_update;
 mod library_store;
 mod limits;
+mod mirror_clipboard;
 mod mirror_plan;
 mod mirror_present;
 mod mirror_sessions;
@@ -26,6 +28,7 @@ pub use mirror_present::MfDecoder;
 mod native_splash;
 mod openh264_acquire;
 mod panic_hook;
+mod paste_runs;
 mod paths;
 mod run_ledger;
 mod settings_apply;
@@ -38,6 +41,7 @@ mod theme_spec;
 mod tokens;
 mod transfer_runs;
 mod update_runs;
+mod vfiles;
 mod window_boot;
 mod yolog;
 
@@ -195,6 +199,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tracing::warn!("创建产品家园失败: {e}");
             }
             crate::dnd::cleanup_stale(&paths.drag_out_dir());
+            crate::clipboard::cleanup_stale(&paths.clipboard_dir());
 
             // 2) 崩溃 hook（先于一切业务）
             panic_hook::install(paths.logs_dir.clone());
@@ -231,13 +236,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
             let status =
                 DeviceStatusHub::new(client.clone(), event_tx.clone(), root_cancel.clone());
+            // 设备剪贴板正文通道（ADR-v6-052）：正文不进 AppEvent，走独立有界通道。
+            let (text_sink, text_rx) = yohu_mirror::device_text_channel();
             let mirror = MirrorService::new(
                 client.clone(),
                 event_tx.clone(),
                 server_jar,
                 root_cancel.clone(),
+                text_sink,
             );
             let present = PresentHost::new(event_tx.clone(), std::sync::Arc::clone(&mirror));
+            // 呈现线程可能在设置热更新之前就绪：启动时按当前设置推一次输入映射。
+            present.prime_input_mapping(&snapshot);
             #[cfg(target_os = "linux")]
             {
                 present.set_openh264_enabled(snapshot.mirror_openh264);
@@ -269,11 +279,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 transfer_runs: crate::transfer_runs::TransferRuns::new(),
                 update_runs: crate::update_runs::UpdateRuns::new(),
                 browse_runs: crate::browse_runs::BrowseRuns::new(),
+                paste_jobs: crate::paste_runs::PasteJobs::new(),
                 catalog_gate: tokio::sync::Mutex::new(None),
                 openh264_acquire: tokio::sync::Mutex::new(None),
+                clipboard_owner: std::sync::Mutex::new(None),
             };
             app.manage(state);
             crate::device_catalog::restore(&app.state::<AppState>());
+            crate::mirror_clipboard::spawn_device_text_consumer(app.handle().clone(), text_rx);
 
             if let Some(win) = app.get_webview_window("main") {
                 #[cfg(windows)]
@@ -376,6 +389,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::files::files_create,
             commands::files::files_rename,
             commands::files::files_drag_out,
+            commands::clipboard::clipboard_write,
+            commands::clipboard::clipboard_read,
+            commands::clipboard::clipboard_paste,
+            commands::clipboard::clipboard_cancel,
             commands::log::log_capture_start,
             commands::log::log_capture_stop,
             commands::log::log_capture_status,
@@ -388,13 +405,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::log::log_package_snapshot,
             commands::mirror::mirror_start,
             commands::mirror::mirror_stop,
-            commands::mirror::mirror_inject,
+            commands::mirror::mirror_input,
             commands::mirror::mirror_close_control,
             commands::mirror::mirror_present_set_active,
             commands::mirror::mirror_layout,
             commands::mirror::mirror_session,
             commands::task::task_list,
-            commands::mirror::mirror_pointer,
+            commands::mirror::mirror_clipboard_paste,
+            commands::mirror::mirror_clipboard_send,
             commands::mirror::mirror_screenshot,
             commands::mirror::mirror_openh264_status,
             commands::mirror::mirror_openh264_acquire,

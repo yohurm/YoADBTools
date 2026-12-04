@@ -113,6 +113,10 @@ impl AppPaths {
         self.cache_dir.join(dir::DRAG_OUT)
     }
 
+    pub fn clipboard_dir(&self) -> PathBuf {
+        self.cache_dir.join(dir::CLIPBOARD)
+    }
+
     pub fn webview_dir(&self) -> PathBuf {
         self.cache_dir.join(dir::WEBVIEW)
     }
@@ -140,6 +144,7 @@ impl AppPaths {
             library_file: path_string(&self.library_file()),
             exports_dir: path_string(&self.exports_dir()),
             drag_out_dir: path_string(&self.drag_out_dir()),
+            clipboard_dir: path_string(&self.clipboard_dir()),
             executable: current_executable(),
         }
     }

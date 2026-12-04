@@ -1,5 +1,5 @@
 //! NSView 舞台：铺满 avail；卡片 occupancy + 圆角；画面在 dest。
-//! 视图不参与命中（`hitTest:` 恒空），操作由 avail 走 `mirror.pointer`。
+//! 视图不参与命中（`hitTest:` 恒空），操作由 avail 走 `mirror.input`。
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};

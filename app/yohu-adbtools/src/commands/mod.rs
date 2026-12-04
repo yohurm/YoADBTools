@@ -5,6 +5,7 @@
 
 pub mod adb;
 pub mod boot;
+pub mod clipboard;
 pub mod commandlib;
 pub mod device;
 pub mod files;
@@ -17,6 +18,6 @@ pub mod terminal;
 pub mod update;
 
 pub use crate::ipc_map::{
-    ipc_adb, ipc_catalog, ipc_dnd, ipc_eval, ipc_file, ipc_group, ipc_library_store, ipc_log,
-    ipc_mirror, ipc_present, ipc_session, ipc_settings, ipc_update,
+    ipc_adb, ipc_catalog, ipc_clipboard, ipc_dnd, ipc_eval, ipc_file, ipc_group, ipc_library_store,
+    ipc_log, ipc_mirror, ipc_present, ipc_session, ipc_settings, ipc_update,
 };

@@ -153,14 +153,7 @@ impl VaDecoder {
         let profile = first_profile(&disp, &H264_PROFILES)?;
         let mut config = INVALID;
         let st = unsafe {
-            (disp.create_config)(
-                disp.dpy,
-                profile,
-                VLD,
-                std::ptr::null(),
-                0,
-                &mut config,
-            )
+            (disp.create_config)(disp.dpy, profile, VLD, std::ptr::null(), 0, &mut config)
         };
         if st != 0 || config == INVALID {
             let mut disp = disp;
@@ -242,7 +235,9 @@ impl VaDecoder {
         self.free_bufs(&buffers);
         if st != 0 || end != 0 || sync != 0 {
             self.done[slot].store(true, Ordering::SeqCst);
-            return Err(format!("va 提交失败 begin-render {st} end {end} sync {sync}"));
+            return Err(format!(
+                "va 提交失败 begin-render {st} end {end} sync {sync}"
+            ));
         }
         let yuv = self.copy_surface(surface)?;
         if header.nal_ref_idc != 0 {
@@ -252,7 +247,12 @@ impl VaDecoder {
                 poc,
                 slot,
             });
-            let keep = self.sps.as_ref().map(|s| s.max_num_ref_frames).unwrap_or(1).max(1) as usize;
+            let keep = self
+                .sps
+                .as_ref()
+                .map(|s| s.max_num_ref_frames)
+                .unwrap_or(1)
+                .max(1) as usize;
             while self.dpb.len() > keep {
                 self.dpb.remove(0);
             }
@@ -367,11 +367,29 @@ impl VaDecoder {
         let sps = self.sps.as_ref().expect("sps");
         let pps = self.pps.as_ref().expect("pps");
         let mut buf = vec![0u8; 672];
-        write_pic(&mut buf, 0, surface, header.frame_num, if header.nal_ref_idc != 0 { SHORT_TERM } else { 0 }, poc);
+        write_pic(
+            &mut buf,
+            0,
+            surface,
+            header.frame_num,
+            if header.nal_ref_idc != 0 {
+                SHORT_TERM
+            } else {
+                0
+            },
+            poc,
+        );
         for i in 0..16 {
             let off = 36 + i * 36;
             if let Some(r#ref) = self.dpb.get(i) {
-                write_pic(&mut buf, off, r#ref.surface, r#ref.frame_idx, SHORT_TERM, r#ref.poc);
+                write_pic(
+                    &mut buf,
+                    off,
+                    r#ref.surface,
+                    r#ref.frame_idx,
+                    SHORT_TERM,
+                    r#ref.poc,
+                );
             } else {
                 write_pic(&mut buf, off, INVALID, 0, PIC_INVALID, 0);
             }
@@ -426,7 +444,14 @@ impl VaDecoder {
         for i in 0..32 {
             let off = 28 + i * 36;
             if let Some(r#ref) = self.dpb.get(i) {
-                write_pic(&mut buf, off, r#ref.surface, r#ref.frame_idx, SHORT_TERM, r#ref.poc);
+                write_pic(
+                    &mut buf,
+                    off,
+                    r#ref.surface,
+                    r#ref.frame_idx,
+                    SHORT_TERM,
+                    r#ref.poc,
+                );
             } else {
                 write_pic(&mut buf, off, INVALID, 0, PIC_INVALID, 0);
             }
@@ -643,11 +668,14 @@ struct Display {
     query_entries: unsafe extern "C" fn(*mut c_void, i32, *mut i32, *mut i32) -> i32,
     create_config: unsafe extern "C" fn(*mut c_void, i32, i32, *const c_void, i32, *mut u32) -> i32,
     destroy_config: unsafe extern "C" fn(*mut c_void, u32) -> i32,
-    create_surfaces: unsafe extern "C" fn(*mut c_void, u32, u32, u32, *mut u32, u32, *const c_void, u32) -> i32,
+    create_surfaces:
+        unsafe extern "C" fn(*mut c_void, u32, u32, u32, *mut u32, u32, *const c_void, u32) -> i32,
     destroy_surfaces: unsafe extern "C" fn(*mut c_void, *mut u32, i32) -> i32,
-    create_context: unsafe extern "C" fn(*mut c_void, u32, i32, i32, i32, *mut u32, i32, *mut u32) -> i32,
+    create_context:
+        unsafe extern "C" fn(*mut c_void, u32, i32, i32, i32, *mut u32, i32, *mut u32) -> i32,
     destroy_context: unsafe extern "C" fn(*mut c_void, u32) -> i32,
-    create_buffer: unsafe extern "C" fn(*mut c_void, u32, i32, u32, u32, *mut c_void, *mut u32) -> i32,
+    create_buffer:
+        unsafe extern "C" fn(*mut c_void, u32, i32, u32, u32, *mut c_void, *mut u32) -> i32,
     destroy_buffer: unsafe extern "C" fn(*mut c_void, u32) -> i32,
     begin: unsafe extern "C" fn(*mut c_void, u32, u32) -> i32,
     render: unsafe extern "C" fn(*mut c_void, u32, *const u32, i32) -> i32,
@@ -687,7 +715,11 @@ fn open_display() -> Option<Display> {
 fn open_drm() -> Option<Display> {
     let extra = dlopen(b"libva-drm.so.2\0")?;
     let get: unsafe extern "C" fn(c_int) -> *mut c_void = sym(extra, b"vaGetDisplayDRM\0")?;
-    for node in ["/dev/dri/renderD128", "/dev/dri/renderD129", "/dev/dri/card0"] {
+    for node in [
+        "/dev/dri/renderD128",
+        "/dev/dri/renderD129",
+        "/dev/dri/card0",
+    ] {
         let c = CString::new(node).ok()?;
         let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
         if fd < 0 {
@@ -710,7 +742,8 @@ fn open_drm() -> Option<Display> {
 fn open_x11() -> Option<Display> {
     let extra = dlopen(b"libva-x11.so.2\0")?;
     let get: unsafe extern "C" fn(*mut c_void) -> *mut c_void = sym(extra, b"vaGetDisplay\0")?;
-    let display_get = sym_default::<unsafe extern "C" fn() -> *mut c_void>(b"gdk_display_get_default\0")?;
+    let display_get =
+        sym_default::<unsafe extern "C" fn() -> *mut c_void>(b"gdk_display_get_default\0")?;
     let xdisplay_get = sym_default::<unsafe extern "C" fn(*mut c_void) -> *mut c_void>(
         b"gdk_x11_display_get_xdisplay\0",
     )?;
@@ -801,7 +834,11 @@ fn first_profile(disp: &Display, want: &[i32]) -> Option<i32> {
             if (disp.query_entries)(disp.dpy, profile, entries.as_mut_ptr(), &mut en) != 0 {
                 continue;
             }
-            if entries.into_iter().take(en.max(0) as usize).any(|e| e == VLD) {
+            if entries
+                .into_iter()
+                .take(en.max(0) as usize)
+                .any(|e| e == VLD)
+            {
                 return Some(profile);
             }
         }
@@ -811,7 +848,10 @@ fn first_profile(disp: &Display, want: &[i32]) -> Option<i32> {
 
 fn dlopen(name: &[u8]) -> Option<*mut c_void> {
     unsafe {
-        let handle = libc::dlopen(name.as_ptr() as *const c_char, libc::RTLD_NOW | libc::RTLD_LOCAL);
+        let handle = libc::dlopen(
+            name.as_ptr() as *const c_char,
+            libc::RTLD_NOW | libc::RTLD_LOCAL,
+        );
         if handle.is_null() {
             None
         } else {

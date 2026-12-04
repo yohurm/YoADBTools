@@ -10,13 +10,12 @@
 
 mod annexb;
 mod backend;
-mod control_hand;
+pub(crate) mod input;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod png;
-mod pointer;
 mod present_beat;
 mod scale;
 mod stage;
@@ -106,6 +105,8 @@ struct Inner {
     owner: isize,
     /// 主窗至多一块舞台表面（本期否决多设备同时投屏）。
     surface: Option<Sender<Cmd>>,
+    /// 输入专道（有界，见 `backend::CMD_INPUT_CAP`）。与 `surface` 同生共死。
+    input_chan: Option<backend::InputChan>,
     /// 当前舞台 serial；与 `screenshot` 参数对账。
     stage_serial: Option<String>,
     /// 仅工作台在 `screen-mirror` 为当前模块时为 true。淡出中的 View 报 layout 也不得建窗。
@@ -120,6 +121,8 @@ struct Inner {
     paint: Option<PaintNote>,
     /// 从开到关调用 shutdown 的次数。已经关闭再关不加。
     closes: u32,
+    /// 最近一次下发的输入映射位（右键 2 bit + 中键 2 bit）。新表面创建后按它补推。
+    input_bits: Option<u8>,
     #[cfg(windows)]
     decode: Option<DecodeSeat>,
 }
@@ -182,6 +185,7 @@ impl PresentHost {
             inner: Mutex::new(Inner {
                 owner: 0,
                 surface: None,
+                input_chan: None,
                 stage_serial: None,
                 active: false,
                 live_bind: None,
@@ -189,6 +193,7 @@ impl PresentHost {
                 last_content: None,
                 paint: None,
                 closes: 0,
+                input_bits: None,
                 #[cfg(windows)]
                 decode: None,
             }),
@@ -465,25 +470,57 @@ impl PresentHost {
         }
     }
 
-    /// avail 上报的指针，主窗客户区物理坐标。HWND 不参与命中。
-    pub fn pointer(&self, req: yohu_protocol::MirrorPointer) {
-        let tx = {
+    /// 舞台是否激活（投屏剪贴板门控用）。
+    pub fn is_active(&self) -> bool {
+        lock_present(&self.inner).active
+    }
+
+    /// 当前舞台的序列号是否就是 `serial`（投屏剪贴板门控用）。
+    pub fn is_stage_serial(&self, serial: &str) -> bool {
+        lock_present(&self.inner).stage_serial.as_deref() == Some(serial)
+    }
+
+    /// 一批语义输入（`mirror.input` 的落点）。世代校验在命令层完成。
+    pub fn input(
+        &self,
+        serial: &str,
+        generation: u64,
+        events: Vec<yohu_protocol::MirrorInputEvent>,
+    ) {
+        let chan = {
             let inner = lock_present(&self.inner);
             if !inner.active {
                 return;
             }
-            if inner.stage_serial.as_deref() != Some(req.serial.as_str()) {
+            if inner.stage_serial.as_deref() != Some(serial) {
                 return;
             }
-            inner.surface.clone()
+            inner.input_chan.clone()
         };
-        if let Some(tx) = tx {
-            let _ = tx.send(Cmd::Pointer {
-                kind: req.kind,
-                x: req.x,
-                y: req.y,
+        // 走有界专道：满时的丢弃判据在 `InputChan::send`（只丢纯移动批次）。
+        if let Some(chan) = chan {
+            chan.send(backend::InputBatch {
+                serial: serial.to_string(),
+                generation,
+                events,
             });
         }
+    }
+
+    /// 设置热更新：右键 / 中键策略位。立即下发到呈现线程，并记住供新表面补推。
+    pub fn set_input_mapping(&self, bits: u8) {
+        let tx = {
+            let mut inner = lock_present(&self.inner);
+            note_mapping(&mut inner, bits)
+        };
+        if let Some(tx) = tx {
+            let _ = tx.send(Cmd::SetInputMapping(bits));
+        }
+    }
+
+    /// 启动时把当前设置推一次（呈现线程可能在设置之前就绪）。
+    pub(crate) fn prime_input_mapping(&self, settings: &yohu_protocol::AppSettings) {
+        self.set_input_mapping(input_bits(settings));
     }
 
     /// session 内容宽高写入 Stage。Loading 即可把占用卡片收到设备比例。
@@ -526,11 +563,13 @@ impl PresentHost {
     /// 拆表面。只用于离开投屏页或进程退出，禁止跟 `mirror.stop` 绑在一起。
     /// 解码座与上次 avail 留下。
     pub fn shutdown(&self) {
-        let tx = {
+        let (tx, chan) = {
             let mut inner = lock_present(&self.inner);
             inner.stage_serial = None;
-            inner.surface.take()
+            (inner.surface.take(), inner.input_chan.take())
         };
+        // 输入道先断：呈现线程看到 `InputPoll::Stop` 即退出，随后 `Shutdown` 收尾。
+        drop(chan);
         if let Some(tx) = tx {
             let _ = tx.send(Cmd::Shutdown);
         }
@@ -553,7 +592,7 @@ impl PresentHost {
         let Some(d3d) = self.ensure_d3d() else {
             return SurfaceEnsure::Failed;
         };
-        let tx = spawn_backend_surface(SurfaceLaunch {
+        let (tx, chan) = spawn_backend_surface(SurfaceLaunch {
             serial: serial.to_string(),
             owner,
             mirror: Arc::clone(&self.mirror),
@@ -570,7 +609,30 @@ impl PresentHost {
             #[cfg(target_os = "linux")]
             openh264_dir: lock_present(&self.openh264_dir).clone(),
         });
-        lock_present(&self.inner).surface = Some(tx);
+        {
+            let mut inner = lock_present(&self.inner);
+            inner.surface = Some(tx);
+            inner.input_chan = Some(chan);
+        }
+        // 新表面不知道设置：创建后立刻推一次（`settings_apply` 之后的变更走
+        // `set_input_mapping`）。呈现线程只读这份位快照。
+        //
+        // 这里直接调 `note_mapping(&mut inner, bits)` 而不是 `set_input_mapping`：
+        // 后者自己会 `lock_present(&self.inner)`，而 `Inner` 是 `std::sync::Mutex`，
+        // 同线程二次加锁是**永久死锁**（不是 panic）。旧写法
+        // `if let Some(bits) = lock_present(&self.inner).input_bits { self.set_input_mapping(bits) }`
+        // 让 `if let` 的临时 guard 活到分支结束，主线程就卡死在这里：
+        // 窗口 Not Responding、解码座永不启动、`FramePipe` 无消费者、帧队列恒满。
+        let primed = lock_present(&self.inner).input_bits;
+        if let Some(bits) = primed {
+            let tx = {
+                let mut inner = lock_present(&self.inner);
+                note_mapping(&mut inner, bits)
+            };
+            if let Some(tx) = tx {
+                let _ = tx.send(Cmd::SetInputMapping(bits));
+            }
+        }
         SurfaceEnsure::Created
     }
 
@@ -716,7 +778,7 @@ struct SurfaceLaunch {
     openh264_dir: std::path::PathBuf,
 }
 
-fn spawn_backend_surface(launch: SurfaceLaunch) -> Sender<Cmd> {
+fn spawn_backend_surface(launch: SurfaceLaunch) -> (Sender<Cmd>, backend::InputChan) {
     #[cfg(windows)]
     {
         let _ = launch.bind;
@@ -752,6 +814,42 @@ fn spawn_backend_surface(launch: SurfaceLaunch) -> Sender<Cmd> {
         let _ = (launch.owner, launch.mirror, launch.event_tx);
         backend::spawn_unimplemented("none", &launch.serial, launch.bind, None)
     }
+}
+
+/// 设置里的右键 / 中键策略 → 呈现线程的位模式（`InputMapping::to_bits` 的唯一来源）。
+///
+/// 这是 `yohu_protocol` 的设置枚举与呈现层私有 `InputMapping` 之间**唯一**的转换点：
+/// 别处不得再手算这 2+2 位。
+pub(crate) fn input_bits(settings: &yohu_protocol::AppSettings) -> u8 {
+    use input::mapping::{InputMapping, MiddleClick, RightClick};
+    use yohu_protocol::{MirrorMiddleClick, MirrorRightClick};
+    let right = match settings.mirror_right_click {
+        MirrorRightClick::Back => RightClick::Back,
+        MirrorRightClick::Forward => RightClick::Forward,
+        MirrorRightClick::None => RightClick::None,
+    };
+    let middle = match settings.mirror_middle_click {
+        MirrorMiddleClick::Home => MiddleClick::Home,
+        MirrorMiddleClick::Forward => MiddleClick::Forward,
+        MirrorMiddleClick::None => MiddleClick::None,
+    };
+    InputMapping { right, middle }.to_bits()
+}
+
+/// 在已持锁的 `Inner` 上记下策略位并取出表面发送端。
+///
+/// **存在的理由只有一个：避免 `set_input_mapping` 与调用方各自加锁。**
+/// `Inner` 是 `std::sync::Mutex`，同线程二次 `lock()` 是永久死锁而不是 panic。
+/// 因此「记位 + 取 tx」必须是持锁状态下的一步，由调用方在锁内调用，
+/// 发送（`tx.send`）在锁外做。
+fn note_mapping(inner: &mut Inner, bits: u8) -> Option<Sender<Cmd>> {
+    inner.input_bits = Some(bits);
+    inner.surface.clone()
+}
+
+/// 设置热更新的入口（`settings_apply` 调）：算位并下发。
+pub(crate) fn apply_settings_mapping(present: &PresentHost, settings: &yohu_protocol::AppSettings) {
+    present.set_input_mapping(input_bits(settings));
 }
 
 #[cfg(test)]
@@ -875,6 +973,7 @@ mod tests {
             tx.clone(),
             std::env::temp_dir(),
             tokio_util::sync::CancellationToken::new(),
+            yohu_mirror::device_text_channel().0,
         );
         let host = PresentHost::assemble(tx, mirror);
         host.set_active(false, false);
@@ -929,6 +1028,7 @@ mod tests {
             tx.clone(),
             std::env::temp_dir(),
             tokio_util::sync::CancellationToken::new(),
+            yohu_mirror::device_text_channel().0,
         );
         let host = PresentHost::assemble(tx, mirror);
         host.set_active(true, false);

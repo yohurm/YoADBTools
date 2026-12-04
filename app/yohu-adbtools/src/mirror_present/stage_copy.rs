@@ -38,13 +38,7 @@ pub fn session_failure_hole(
     if native_surface || !failed || error.is_empty() {
         return None;
     }
-    Some(stage_copy(
-        MirrorStageMode::Empty,
-        true,
-        true,
-        error,
-        false,
-    ))
+    Some(stage_copy(MirrorStageMode::Empty, true, true, error, false))
 }
 
 fn empty_copy(has_device: bool, failed: bool, error: &str) -> (&'static str, String) {

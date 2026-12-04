@@ -8,7 +8,9 @@ use tokio::sync::mpsc as tokio_mpsc;
 use yohu_mirror::MirrorService;
 use yohu_protocol::AppEvent;
 
-use super::super::backend::{poll_ready, poll_timeout, Cmd, SurfacePoll};
+use super::super::backend::{
+    poll_input_ready, poll_ready, poll_timeout, Cmd, InputBatch, InputChan, InputPoll, SurfacePoll,
+};
 use super::decode::DecodeBind;
 use super::host::Host;
 use super::view;
@@ -20,15 +22,16 @@ pub fn spawn_surface(
     owner: isize,
     mirror: Arc<MirrorService>,
     event_tx: tokio_mpsc::Sender<AppEvent>,
-) -> Sender<Cmd> {
+) -> (Sender<Cmd>, InputChan) {
     let (tx, rx) = mpsc::channel::<Cmd>();
+    let (input, input_rx) = InputChan::new(tx.clone());
     let name = crate::mirror_present::present_thread_name(&serial);
     crate::mirror_present::spawn_present_thread(name, move || {
-        if let Err(e) = run_loop(serial, owner, mirror, event_tx, rx) {
+        if let Err(e) = run_loop(serial, owner, mirror, event_tx, rx, input_rx) {
             crate::mirror_present::present_beat::log_present_exit(&e);
         }
     });
-    tx
+    (tx, input)
 }
 
 fn run_loop(
@@ -37,6 +40,7 @@ fn run_loop(
     mirror: Arc<MirrorService>,
     event_tx: tokio_mpsc::Sender<AppEvent>,
     rx: Receiver<Cmd>,
+    input_rx: Receiver<InputBatch>,
 ) -> Result<(), String> {
     let host = Arc::new(Mutex::new(Host::new(serial, mirror, event_tx)));
     view::attach(owner, Arc::clone(&host));
@@ -51,6 +55,11 @@ fn run_loop(
                 need_sync = true;
             }
             SurfacePoll::Idle => {}
+        }
+        // 双通道合流：输入先排空（高频、可丢），再排 Cmd（低频、不可丢）。
+        match drain_input(&input_rx, &host) {
+            None => break,
+            Some(more) => need_sync |= more,
         }
         if !drain_cmds(&rx, &host, &mut decode) {
             break;
@@ -107,10 +116,35 @@ fn dispatch(host: &Arc<Mutex<Host>>, cmd: Cmd, decode: &mut Option<DecodeBind>) 
             let result = super::super::lock_present(host).screenshot(&path);
             let _ = reply.send(result);
         }
-        Cmd::Pointer { kind, x, y } => {
-            super::super::lock_present(host).handle_wire_pointer(kind, x, y);
+        Cmd::Input {
+            serial,
+            generation,
+            events,
+        } => {
+            super::super::lock_present(host).handle_input(&serial, generation, &events);
+        }
+        Cmd::SetInputMapping(bits) => {
+            super::super::lock_present(host).set_input_mapping(bits);
         }
         Cmd::Shutdown => {}
+    }
+}
+
+fn drain_input(rx: &Receiver<InputBatch>, host: &Arc<Mutex<Host>>) -> Option<bool> {
+    let mut more = false;
+    loop {
+        match poll_input_ready(rx.try_recv()) {
+            InputPoll::Stop => return None,
+            InputPoll::Idle => return Some(more),
+            InputPoll::Ready(batch) => {
+                more = true;
+                super::super::lock_present(host).handle_input(
+                    &batch.serial,
+                    batch.generation,
+                    &batch.events,
+                );
+            }
+        }
     }
 }
 

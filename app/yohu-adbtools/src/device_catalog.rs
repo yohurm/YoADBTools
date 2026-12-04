@@ -196,10 +196,7 @@ mod tests {
     fn devices_lock_sentence_once() {
         let owner_line = "self.last_devices.lock().expect(\"devices lock poisoned\")";
         let needle = "devices lock poisoned";
-        let files = [
-            include_str!("state.rs"),
-            include_str!("device_catalog.rs"),
-        ];
+        let files = [include_str!("state.rs"), include_str!("device_catalog.rs")];
         assert_eq!(files[0].matches(owner_line).count(), 1);
         assert_eq!(files[1].matches(owner_line).count(), 0);
         for src in files {

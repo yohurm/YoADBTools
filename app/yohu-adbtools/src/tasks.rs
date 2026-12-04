@@ -42,11 +42,8 @@ impl Tasks {
             self.tasks.remove(&id);
         }
         if self.finished_at.len() > TASK_RETENTION_MAX {
-            let mut by_age: Vec<(u32, Instant)> = self
-                .finished_at
-                .iter()
-                .map(|(id, at)| (*id, *at))
-                .collect();
+            let mut by_age: Vec<(u32, Instant)> =
+                self.finished_at.iter().map(|(id, at)| (*id, *at)).collect();
             by_age.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
             for (id, _) in by_age.into_iter().skip(TASK_RETENTION_MAX) {
                 self.finished_at.remove(&id);
@@ -226,7 +223,10 @@ mod tests {
         );
         assert!(kept.iter().all(|t| !t.active));
         // 保留的是最近的那批（id 单调，最大的一批留下）。
-        assert_eq!(kept.last().map(|t| t.id), Some((TASK_RETENTION_MAX + 8) as u32));
+        assert_eq!(
+            kept.last().map(|t| t.id),
+            Some((TASK_RETENTION_MAX + 8) as u32)
+        );
     }
 
     #[test]
@@ -238,7 +238,10 @@ mod tests {
             center.finish(id);
         }
         let kept = center.summary();
-        assert!(kept.iter().any(|t| t.id == live && t.active), "活动任务不得被回收");
+        assert!(
+            kept.iter().any(|t| t.id == live && t.active),
+            "活动任务不得被回收"
+        );
     }
 
     #[test]
@@ -260,7 +263,9 @@ mod tests {
             );
         }
         let now = Instant::now();
-        tasks.finished_at.insert(1, now - TASK_FINISHED_RETENTION - Duration::from_secs(1));
+        tasks
+            .finished_at
+            .insert(1, now - TASK_FINISHED_RETENTION - Duration::from_secs(1));
         tasks.finished_at.insert(2, now);
         tasks.prune(now);
         assert!(!tasks.tasks.contains_key(&1), "过期终态被丢");

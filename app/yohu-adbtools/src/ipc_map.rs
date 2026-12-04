@@ -10,6 +10,7 @@ use yohu_logsrv::LogError;
 use yohu_mirror::MirrorError;
 use yohu_protocol::{IpcError, IpcErrorCode};
 
+use crate::clipboard::ClipboardError;
 use crate::device_catalog::CatalogError;
 use crate::dnd::DndError;
 use crate::group_runs::GroupRunError;
@@ -72,7 +73,6 @@ pub fn ipc_adb(e: &AdbError) -> IpcError {
     }
 }
 
-
 /// 设备目录扫描错误 → IPC。
 pub fn ipc_catalog(e: CatalogError) -> IpcError {
     match e {
@@ -106,7 +106,9 @@ pub fn ipc_library(error: LibraryError) -> IpcError {
 pub fn ipc_library_store(e: LibraryStoreError) -> IpcError {
     match e {
         LibraryStoreError::Library(lib) => ipc_library(lib),
-        LibraryStoreError::Io => ipc_code(IpcErrorCode::Internal, LibraryStoreError::Io.to_string()),
+        LibraryStoreError::Io => {
+            ipc_code(IpcErrorCode::Internal, LibraryStoreError::Io.to_string())
+        }
         LibraryStoreError::EmptyPaths => ipc_library(LibraryError::EmptyImportPaths),
         LibraryStoreError::NotJson => ipc_library(LibraryError::ImportPathsNotJson),
         LibraryStoreError::NotALibrary => ipc_library(LibraryError::NotALibrary),
@@ -243,6 +245,38 @@ pub fn ipc_dnd(e: DndError) -> IpcError {
             };
             ipc_code(code, other.to_string())
         }
+    }
+}
+
+pub fn ipc_clipboard(e: ClipboardError) -> IpcError {
+    match e {
+        ClipboardError::Files(f) => ipc_file(f),
+        other => {
+            let code = match &other {
+                ClipboardError::Busy => IpcErrorCode::ClipboardBusy,
+                ClipboardError::Unsupported => IpcErrorCode::ClipboardUnsupported,
+                ClipboardError::Empty => IpcErrorCode::ClipboardEmpty,
+                ClipboardError::TooLong { .. } => IpcErrorCode::ClipboardTooLong,
+                ClipboardError::Host => IpcErrorCode::Internal,
+                ClipboardError::Files(_) => unreachable!("Files 已在外层匹配"),
+            };
+            ipc_code(code, other.to_string())
+        }
+    }
+}
+
+/// `FileError` → `TransferFault`（树触顶等需要单独回报的分类）。
+///
+/// `None` 表示该错误没有 wire 对应（不该出现在事件里）。
+pub fn tree_fault_of(err: &FileError) -> Option<yohu_protocol::TransferFault> {
+    match err {
+        FileError::TreeLimit(limit) => {
+            Some(yohu_protocol::TransferFault::TreeLimit { limit: *limit })
+        }
+        FileError::TreeDepth(depth) => {
+            Some(yohu_protocol::TransferFault::TreeDepth { depth: *depth })
+        }
+        _ => None,
     }
 }
 

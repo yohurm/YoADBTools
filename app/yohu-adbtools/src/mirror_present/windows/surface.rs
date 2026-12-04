@@ -20,7 +20,9 @@ use super::host::{self, Host};
 use super::slot::PictureBank;
 use super::window;
 use crate::limits::{PRESENT_BOOTSTRAP_PX, PRESENT_IDLE, PRESENT_SPIN_DELTA, PRESENT_SPIN_STEP};
-use crate::mirror_present::backend::{poll_ready, poll_timeout, Cmd, SurfacePoll};
+use crate::mirror_present::backend::{
+    poll_input_ready, poll_ready, poll_timeout, Cmd, InputBatch, InputChan, InputPoll, SurfacePoll,
+};
 
 pub fn spawn_surface(
     serial: String,
@@ -30,8 +32,9 @@ pub fn spawn_surface(
     geom: Arc<GeomHost>,
     d3d: Arc<D3dDevice>,
     pictures: Arc<PictureBank>,
-) -> Sender<Cmd> {
+) -> (Sender<Cmd>, InputChan) {
     let (tx, rx) = mpsc::channel::<Cmd>();
+    let (input, input_rx) = InputChan::new(tx.clone());
     let name = crate::mirror_present::present_thread_name(&serial);
     crate::mirror_present::spawn_present_thread(name, move || {
         let ctx = PresentCtx {
@@ -43,11 +46,11 @@ pub fn spawn_surface(
             d3d,
             pictures,
         };
-        if let Err(e) = run_loop(ctx, rx) {
+        if let Err(e) = run_loop(ctx, rx, input_rx) {
             crate::mirror_present::present_beat::log_present_exit(&e);
         }
     });
-    tx
+    (tx, input)
 }
 
 struct PresentCtx {
@@ -60,7 +63,11 @@ struct PresentCtx {
     pictures: Arc<PictureBank>,
 }
 
-fn run_loop(ctx: PresentCtx, rx: Receiver<Cmd>) -> Result<(), String> {
+fn run_loop(
+    ctx: PresentCtx,
+    rx: Receiver<Cmd>,
+    input_rx: Receiver<InputBatch>,
+) -> Result<(), String> {
     let PresentCtx {
         serial,
         owner,
@@ -97,6 +104,12 @@ fn run_loop(ctx: PresentCtx, rx: Receiver<Cmd>) -> Result<(), String> {
             }
             SurfacePoll::Idle => {}
         }
+        // 双通道合流：先排空输入（高频、可丢），再排空 Cmd（低频、不可丢）。
+        // 顺序即注入顺序：输入先于同拍的布局/绑定生效，符合「布局先到才能算 dest」的既有形状。
+        match drain_input(&input_rx, hwnd) {
+            None => break,
+            Some(more) => dirty |= more,
+        }
         match drain_cmds(&rx, hwnd, &pictures, &mut live) {
             None => break,
             Some(more) => dirty |= more,
@@ -132,7 +145,12 @@ fn run_loop(ctx: PresentCtx, rx: Receiver<Cmd>) -> Result<(), String> {
     Ok(())
 }
 
-fn same_present_identity(serial_a: &str, generation_a: u64, serial_b: &str, generation_b: u64) -> bool {
+fn same_present_identity(
+    serial_a: &str,
+    generation_a: u64,
+    serial_b: &str,
+    generation_b: u64,
+) -> bool {
     serial_a == serial_b && generation_a == generation_b
 }
 
@@ -185,11 +203,33 @@ fn dispatch(hwnd: HWND, cmd: Cmd, pictures: &PictureBank) -> Option<super::slot:
             let _ = reply.send(result);
             None
         }
-        Cmd::Pointer { kind, x, y } => {
-            host::apply_pointer(hwnd, kind, x, y);
+        Cmd::Input {
+            serial,
+            generation,
+            events,
+        } => {
+            host::apply_input(hwnd, &serial, generation, &events);
+            None
+        }
+        Cmd::SetInputMapping(bits) => {
+            host::apply_input_mapping(hwnd, bits);
             None
         }
         Cmd::Shutdown => None,
+    }
+}
+
+fn drain_input(rx: &Receiver<InputBatch>, hwnd: HWND) -> Option<bool> {
+    let mut more = false;
+    loop {
+        match poll_input_ready(rx.try_recv()) {
+            InputPoll::Stop => return None,
+            InputPoll::Idle => return Some(more),
+            InputPoll::Ready(batch) => {
+                more = true;
+                host::apply_input(hwnd, &batch.serial, batch.generation, &batch.events);
+            }
+        }
     }
 }
 
@@ -230,7 +270,12 @@ fn tick_picture(hwnd: HWND, pictures: &PictureBank, last_seq: &mut u64) {
         return;
     }
     let matched = host::with_host(hwnd, |h| {
-        same_present_identity(&h.stage.serial, h.stage.generation, &frame.serial, frame.generation)
+        same_present_identity(
+            &h.stage.serial,
+            h.stage.generation,
+            &frame.serial,
+            frame.generation,
+        )
     })
     .unwrap_or(false);
     if !matched {

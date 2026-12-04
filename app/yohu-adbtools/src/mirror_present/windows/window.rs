@@ -1,6 +1,6 @@
 //! 投屏 WS_CHILD：类注册、创建、泵消息、wndproc。不持舞台状态。
 //! HWND 只合成：创建即 `WS_DISABLED`。`WindowFromPoint` 跳过 disabled，
-//! 不会把 `WM_NCHITTEST` 同步派到呈现线程。操作走 `mirror.pointer`。
+//! 不会把 `WM_NCHITTEST` 同步派到呈现线程。操作走 `mirror.input`。
 
 #![cfg(windows)]
 

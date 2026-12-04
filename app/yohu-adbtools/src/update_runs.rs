@@ -33,7 +33,9 @@ impl UpdateRuns {
     }
 
     fn lock_download_cancel(&self) -> std::sync::MutexGuard<'_, Option<CancellationToken>> {
-        self.download_cancel.lock().expect("update cancel lock poisoned")
+        self.download_cancel
+            .lock()
+            .expect("update cancel lock poisoned")
     }
 
     fn replace_cancel(&self) -> CancellationToken {

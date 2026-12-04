@@ -34,7 +34,10 @@ pub fn probe() -> Caps {
     if found.hevc {
         tracing::info!("VA-API 有 HEVC Main VLD。本版还不能提交 HEVC 画面，会话仍用 H.264");
     }
-    Caps { id: ID, hevc: false }
+    Caps {
+        id: ID,
+        hevc: false,
+    }
 }
 
 pub fn spawn_surface(

@@ -396,9 +396,15 @@ mod tests {
     fn sweep_closes_generations_the_slot_no_longer_owns() {
         let runs = CaptureRuns::new();
         runs.ledger.begin("S1");
-        assert_eq!(runs.ledger.register_with("S1", 3, || 21), RegisterOutcome::Registered);
+        assert_eq!(
+            runs.ledger.register_with("S1", 3, || 21),
+            RegisterOutcome::Registered
+        );
         runs.ledger.begin("S1");
-        assert_eq!(runs.ledger.register_with("S1", 4, || 22), RegisterOutcome::Registered);
+        assert_eq!(
+            runs.ledger.register_with("S1", 4, || 22),
+            RegisterOutcome::Registered
+        );
         let mut swept = runs.ledger.sweep("S1", None);
         swept.sort_unstable();
         assert_eq!(swept, vec![21, 22]);
@@ -410,7 +416,10 @@ mod tests {
     fn finish_matches_generation_only() {
         let runs = CaptureRuns::new();
         runs.ledger.begin("S1");
-        assert_eq!(runs.ledger.register_with("S1", 5, || 11), RegisterOutcome::Registered);
+        assert_eq!(
+            runs.ledger.register_with("S1", 5, || 11),
+            RegisterOutcome::Registered
+        );
         assert_eq!(runs.ledger.close("S1", 4), None, "旧世代不得结束新任务");
         assert_eq!(runs.ledger.close("S1", 5), Some(11));
         assert_eq!(runs.ledger.close("S1", 5), None, "同一任务只收口一次");
@@ -421,9 +430,15 @@ mod tests {
     fn ledger_key_includes_serial() {
         let runs = CaptureRuns::new();
         runs.ledger.begin("S1");
-        assert_eq!(runs.ledger.register_with("S1", 2, || 31), RegisterOutcome::Registered);
+        assert_eq!(
+            runs.ledger.register_with("S1", 2, || 31),
+            RegisterOutcome::Registered
+        );
         runs.ledger.begin("S2");
-        assert_eq!(runs.ledger.register_with("S2", 2, || 32), RegisterOutcome::Registered);
+        assert_eq!(
+            runs.ledger.register_with("S2", 2, || 32),
+            RegisterOutcome::Registered
+        );
         assert_eq!(runs.ledger.close("S1", 2), Some(31));
         assert_eq!(runs.ledger.close("S2", 2), Some(32));
     }
@@ -435,7 +450,10 @@ mod tests {
         assert_eq!(runs.ledger.registered_len(), 0);
         assert_eq!(runs.ledger.tombstone_len(), 0);
         runs.ledger.begin("S1");
-        assert_eq!(runs.ledger.register_with("S1", 1, || 7), RegisterOutcome::Registered);
+        assert_eq!(
+            runs.ledger.register_with("S1", 1, || 7),
+            RegisterOutcome::Registered
+        );
         assert_eq!(runs.ledger.registered_len(), 1);
     }
 
@@ -499,7 +517,11 @@ mod tests {
             tokio_util::sync::CancellationToken::new(),
         );
         let tasks = Arc::new(crate::tasks::TaskCenter::new(event_tx));
-        let shell = CaptureShell::new(Arc::new(RunLedger::new()), Arc::clone(&capture), Arc::clone(&tasks));
+        let shell = CaptureShell::new(
+            Arc::new(RunLedger::new()),
+            Arc::clone(&capture),
+            Arc::clone(&tasks),
+        );
         (shell, tasks, event_rx)
     }
 
@@ -599,11 +621,7 @@ mod tests {
         let second = shell.begin("R58M1234A", 1000, false).await.expect("adopt");
         assert!(second.adopted, "第二次起流应命中 adopt");
         assert_eq!(second.generation, first.generation);
-        assert_eq!(
-            shell.ledger.inflight_len(),
-            0,
-            "adopt 必须撤掉本次在途标记"
-        );
+        assert_eq!(shell.ledger.inflight_len(), 0, "adopt 必须撤掉本次在途标记");
         assert_eq!(shell.ledger.tombstone_len(), 0, "adopt 不得残留墓碑");
         assert_eq!(tasks.summary().len(), 1, "adopt 不新建任务");
 

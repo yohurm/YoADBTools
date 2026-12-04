@@ -37,6 +37,14 @@ pub async fn set(
         state.present.set_openh264_enabled(updated.mirror_openh264);
     }
 
+    // 投屏输入映射（ADR-v6-052）：右键 / 中键策略立即下发到呈现线程。
+    if matches!(
+        key,
+        SettingKey::MirrorRightClick | SettingKey::MirrorMiddleClick
+    ) {
+        crate::mirror_present::apply_settings_mapping(&state.present, &updated);
+    }
+
     if key == SettingKey::AdbPath {
         let path = user_adb_path(&updated.adb_path);
         state.app_log.info(if path.is_none() {

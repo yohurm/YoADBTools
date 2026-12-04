@@ -82,11 +82,10 @@ pub async fn log_range(
     let serial = req.serial;
     let from_seq = req.from_seq;
     let limit = req.limit as usize;
-    let bytes = tauri::async_runtime::spawn_blocking(move || {
-        capture.range_bytes(&serial, from_seq, limit)
-    })
-    .await
-    .unwrap_or_default();
+    let bytes =
+        tauri::async_runtime::spawn_blocking(move || capture.range_bytes(&serial, from_seq, limit))
+            .await
+            .unwrap_or_default();
     Ok(tauri::ipc::Response::new(bytes))
 }
 

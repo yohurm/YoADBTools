@@ -15,14 +15,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE,
 };
 use yohu_mirror::{content_size_usable, MirrorService};
-use yohu_protocol::{layout_is_presentable, AppEvent, MirrorLayout, MirrorPointerKind};
+use yohu_protocol::{layout_is_presentable, AppEvent, MirrorLayout};
 
 use super::follow::GeomHost;
 use super::gpu::Gpu;
 use super::mf::DecodedPicture;
-use crate::mirror_present::control_hand::{
-    deliver_pointer, lift_press, lift_without_control, ControlHand,
-};
+use crate::mirror_present::input::InputMachine;
 use crate::mirror_present::present_beat::{
     open_pipe, present_miss, release_pipe, settle_presented_frame, PresentBeat,
 };
@@ -52,7 +50,7 @@ struct Slot {
 pub struct Host {
     pub stage: Stage,
     gpu: Option<Gpu>,
-    hand: ControlHand,
+    hand: InputMachine,
     beat: PresentBeat,
     skip_logged: Option<(bool, u32, u32)>,
     event_tx: tokio_mpsc::Sender<AppEvent>,
@@ -70,7 +68,7 @@ impl Host {
         Self {
             stage: Stage::new(serial),
             gpu: Some(gpu),
-            hand: ControlHand::new(mirror),
+            hand: InputMachine::new(mirror),
             beat: PresentBeat::new(),
             skip_logged: None,
             event_tx,
@@ -100,7 +98,7 @@ impl Host {
             video_h = self.stage.video_size().1,
             "投屏可用区已交给几何宿主"
         );
-        lift_without_control(&self.stage, &mut self.hand);
+        self.hand.lift_without_control(&self.stage);
     }
 
     pub fn bind(&mut self, hwnd: HWND, serial: String, generation: u64) {
@@ -123,12 +121,36 @@ impl Host {
         release_pipe(&mut self.stage, &mut self.hand, target)
     }
 
-    pub fn handle_wire_pointer(&mut self, kind: MirrorPointerKind, x: i32, y: i32) {
-        deliver_pointer(&self.stage, &mut self.hand, kind, x, y);
+    /// 一批语义输入（`mirror.input` 的落点）。
+    ///
+    /// **世代对账在这里**（唯一处）：`serial` 不符或 `generation` 为 0 / 与 `Stage`
+    /// 不符，整批丢弃并记 debug——不拆分、不重排、不跨批搬移。
+    pub fn handle_input(
+        &mut self,
+        serial: &str,
+        generation: u64,
+        events: &[yohu_protocol::MirrorInputEvent],
+    ) {
+        if self.stage.serial != serial {
+            tracing::debug!(serial, stage = %self.stage.serial, "输入批次 serial 不符，整批丢弃");
+            return;
+        }
+        if generation == 0 || generation != self.stage.generation {
+            tracing::debug!(
+                serial,
+                generation,
+                stage_generation = self.stage.generation,
+                "输入批次世代不符，整批丢弃"
+            );
+            return;
+        }
+        let target = InputMachine::target_of(&self.stage);
+        self.hand.apply_batch(serial, events, target);
     }
 
     pub fn end_press(&mut self) {
-        lift_press(&self.stage, &mut self.hand);
+        let serial = self.stage.serial.clone();
+        self.hand.lift_all(&serial);
     }
 
     fn write_geom_visible(&mut self) {
@@ -186,11 +208,15 @@ impl Host {
     ) -> Option<(Gpu, crate::mirror_present::scale::Letterbox, u32)> {
         let _ = self.stage.set_video_size(width, height);
         if self.stage.admit_picture() == PictureAdmit::WaitingLayout {
+            // 这一拍不收图只是「HWND 还没 resize 到目标尺寸」的瞬时态：表面刚重建时
+            // host 还是 `PRESENT_BOOTSTRAP_PX=16`，同一拍内 `follow_host_size` 会把
+            // 真实客户区写回来，下一拍 `tick_picture` 立刻补画。这里按 key 去重后记
+            // debug——用 warn 会让「读日志的人」把正常启动瞬态当成故障。
             let (lw, lh) = self.stage.host_size();
             let key = (self.stage.visible(), lw, lh);
             if self.skip_logged != Some(key) {
                 self.skip_logged = Some(key);
-                tracing::warn!(
+                tracing::debug!(
                     serial = %self.stage.serial,
                     visible = self.stage.visible(),
                     layout_w = lw,
@@ -308,8 +334,21 @@ pub fn flush_occupancy(hwnd: HWND) {
     }
 }
 
-pub fn apply_pointer(hwnd: HWND, kind: MirrorPointerKind, x: i32, y: i32) {
-    let _ = with_host(hwnd, |h| h.handle_wire_pointer(kind, x, y));
+pub fn apply_input(
+    hwnd: HWND,
+    serial: &str,
+    generation: u64,
+    events: &[yohu_protocol::MirrorInputEvent],
+) {
+    let _ = with_host(hwnd, |h| h.handle_input(serial, generation, events));
+}
+
+/// 设置热更新：右键 / 中键策略。呈现线程只读这份快照，不读设置存储。
+pub fn apply_input_mapping(hwnd: HWND, bits: u8) {
+    let _ = with_host(hwnd, |h| {
+        h.hand
+            .set_mapping(crate::mirror_present::input::mapping::InputMapping::from_bits(bits));
+    });
 }
 
 pub fn screenshot_hwnd(hwnd: HWND, path: &str) -> Result<(), PresentError> {

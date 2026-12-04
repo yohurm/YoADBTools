@@ -1,11 +1,12 @@
 //! 壳侧拖出：Windows = OLE GetData 才 pull；macOS = pull 后 NSDraggingSession。
-//! 传输寿命只走 [`crate::transfer_runs::run`]，这里只做 OLE / Finder / 会话目录。
+//! 传输寿命只走 [`crate::transfer_runs::run`]，这里只做手势编排。
+//!
+//! 虚拟文件源在 [`crate::vfiles`]（拖出与剪贴板共用，ADR-v6-051 §7）。
 
 #[cfg(target_os = "macos")]
 mod macos;
-mod names;
 #[cfg(windows)]
-mod ole;
+mod win;
 
 use std::fs;
 use std::path::Path;
@@ -17,16 +18,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 #[cfg(any(windows, target_os = "macos"))]
 use tokio_util::sync::CancellationToken;
-use yohu_files::{FileError, TreeEntry};
+use yohu_files::FileError;
 use yohu_protocol::DragOutRequest;
-#[cfg(any(windows, target_os = "macos"))]
-use yohu_protocol::{Direction, TransferRequest};
 
 use crate::state::AppState;
-
-#[cfg(target_os = "macos")]
-use self::names::{host_relative, RELATIVE_SEP};
-use self::names::{posix_to_win_relative, relative_ok};
+use crate::vfiles::{host_tree, VFilePayload};
 
 /// 启动/退出时清掉上次残留的拖出临时目录。
 pub fn cleanup_stale(drag_out_root: &Path) {
@@ -73,17 +69,6 @@ pub(super) fn local_fail(path: &Path) -> FileError {
     FileError::Local(path.display().to_string())
 }
 
-fn host_tree(entries: Vec<TreeEntry>) -> Vec<TreeEntry> {
-    entries
-        .into_iter()
-        .map(|mut e| {
-            e.relative = posix_to_win_relative(&e.relative);
-            e
-        })
-        .filter(|e| relative_ok(&e.relative))
-        .collect()
-}
-
 pub async fn drag_out(
     app: &AppHandle,
     state: &AppState,
@@ -112,13 +97,13 @@ pub async fn drag_out(
     let session_dir = root.join(format!("{session_id}"));
     fs::create_dir_all(&session_dir).map_err(|_| local_fail(&session_dir))?;
 
-    let payload = DragPayload {
+    let payload = VFilePayload {
         items: Arc::new(Mutex::new(roots)),
         serial: req.serial,
         session_dir: session_dir.clone(),
         app: app.clone(),
-        #[cfg(windows)]
         rt: tokio::runtime::Handle::current(),
+        materialized: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     #[cfg(windows)]
     if payload.lock_items().iter().any(|entry| entry.is_dir) {
@@ -138,11 +123,7 @@ pub async fn drag_out(
             else {
                 return;
             };
-            let mapped = host_tree(tree);
-            if mapped.is_empty() {
-                return;
-            }
-            *live.lock_items() = mapped;
+            live.replace_items(host_tree(tree));
         });
     }
 
@@ -150,7 +131,7 @@ pub async fn drag_out(
     {
         let (tx, rx) = tokio::sync::oneshot::channel();
         app.run_on_main_thread(move || {
-            let result = ole::do_drag_drop(payload);
+            let result = win::do_drag_drop(payload);
             let _ = tx.send(result);
         })
         .map_err(|_| DndError::Host)?;
@@ -169,17 +150,15 @@ pub async fn drag_out(
                     CancellationToken::new(),
                 )
                 .await?;
-            let mapped = host_tree(tree);
-            if mapped.is_empty() {
+            payload.replace_items(host_tree(tree));
+            if payload.lock_items().is_empty() {
                 return Err(
                     FileError::EmptyTree(remotes.first().cloned().unwrap_or_default()).into(),
                 );
             }
-            *payload.lock_items() = mapped;
         }
-        materialize(&payload).await?;
-        let snapshot = payload.lock_items().clone();
-        let paths = top_locals(&payload.session_dir, &snapshot);
+        crate::vfiles::materialize::materialize(&payload).await?;
+        let paths = payload.top_locals();
         let (tx, rx) = tokio::sync::oneshot::channel();
         app.run_on_main_thread(move || {
             let result = macos::begin_file_drag(&paths);
@@ -196,86 +175,11 @@ pub async fn drag_out(
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-#[cfg_attr(windows, derive(Clone))]
-pub(crate) struct DragPayload {
-    pub items: Arc<Mutex<Vec<TreeEntry>>>,
-    pub serial: String,
-    pub session_dir: std::path::PathBuf,
-    pub app: AppHandle,
-    #[cfg(windows)]
-    pub rt: tokio::runtime::Handle,
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-impl DragPayload {
-    fn lock_items(&self) -> std::sync::MutexGuard<'_, Vec<TreeEntry>> {
-        self.items.lock().expect("dnd live")
-    }
-
-    fn pull_request(&self, local: &Path, remote: &str) -> TransferRequest {
-        TransferRequest {
-            serial: self.serial.clone(),
-            local: local.to_string_lossy().into_owned(),
-            remote: remote.to_string(),
-            expected_bytes: None,
-        }
-    }
-
-    #[cfg(windows)]
-    fn pull(&self, local: &Path, remote: &str) -> Result<u32, FileError> {
-        self.rt.block_on(crate::transfer_runs::run(
-            self.app.clone(),
-            self.pull_request(local, remote),
-            Direction::Pull,
-        ))
-    }
-
-    #[cfg(target_os = "macos")]
-    async fn pull(&self, local: &Path, remote: &str) -> Result<u32, FileError> {
-        crate::transfer_runs::run(
-            self.app.clone(),
-            self.pull_request(local, remote),
-            Direction::Pull,
-        )
-        .await
-    }
-}
-
+/// macOS 物化后取顶层路径（`top_locals` 在 `VFilePayload`）。
 #[cfg(target_os = "macos")]
-fn top_locals(session_dir: &Path, items: &[TreeEntry]) -> Vec<PathBuf> {
-    let mut seen = std::collections::HashSet::new();
-    let mut out = Vec::new();
-    for item in items {
-        let first = item
-            .relative
-            .split(RELATIVE_SEP)
-            .next()
-            .unwrap_or(&item.relative);
-        if seen.insert(first.to_string()) {
-            out.push(session_dir.join(first));
-        }
-    }
-    out
-}
-
-#[cfg(target_os = "macos")]
-async fn materialize(payload: &DragPayload) -> Result<(), FileError> {
-    let items = payload.lock_items().clone();
-    for item in &items {
-        let local = payload
-            .session_dir
-            .join(host_relative(&item.relative));
-        if item.is_dir {
-            fs::create_dir_all(&local).map_err(|_| local_fail(&local))?;
-            continue;
-        }
-        if let Some(parent) = local.parent() {
-            fs::create_dir_all(parent).map_err(|_| local_fail(parent))?;
-        }
-        payload.pull(&local, &item.remote).await?;
-    }
-    Ok(())
+#[allow(dead_code)]
+fn top_locals_of(payload: &VFilePayload) -> Vec<PathBuf> {
+    payload.top_locals()
 }
 
 #[cfg(test)]
@@ -289,6 +193,75 @@ mod tests {
         match local_fail(Path::new("drop-a")) {
             FileError::Local(text) => assert_eq!(text, "drop-a"),
             other => panic!("expected local, got {other}"),
+        }
+    }
+
+    #[test]
+    fn dnd_does_not_own_the_data_object() {
+        // ADR-v6-051 §7：dnd 只做手势，IDataObject 在 vfiles。
+        let root = include_str!("mod.rs");
+        let win = include_str!("win.rs");
+        let combined = format!("{root}{win}");
+        let body = combined
+            .split_once("mod tests")
+            .map(|(head, _)| head)
+            .unwrap_or(&combined);
+        assert!(!body.contains("IDataObject_Impl"));
+        assert!(!body.contains("FILEDESCRIPTORW"));
+        assert!(!body.contains("OleInitialize"));
+    }
+
+    /// macOS 拖出的 objc2 契约（ADR-v6-051 §7）。
+    ///
+    /// `macos.rs` 在 Windows 上被 cfg 排除，测试跑不到；这几条放在这里挡回退：
+    /// - `NSDraggingItem` 必须由 `NSPasteboardWriter`（NSURL）建，不是拼 plist；
+    /// - `NSDraggingSource` 要求 `MainThreadOnly`，源类必须带 `#[thread_kind = MainThreadOnly]`；
+    /// - 源对象必须活过 GetData（`mem::forget`），否则拖到一半就释放。
+    mod macos_contract {
+        /// 生产代码，已剥掉注释（注释里会提到被禁用的名字）。
+        fn production() -> String {
+            let src = include_str!("macos.rs");
+            src.lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        #[test]
+        fn drag_items_are_built_from_a_pasteboard_writer() {
+            let src = production();
+            assert!(src.contains("initWithPasteboardWriter"));
+            assert!(src.contains("NSURL::fileURLWithPath"));
+            assert!(
+                !src.contains("setPropertyList_forType"),
+                "拖出不得用 plist 塞数组（Finder 不认）"
+            );
+        }
+
+        #[test]
+        fn drag_source_is_main_thread_only() {
+            let src = production();
+            assert!(
+                src.contains("#[thread_kind = MainThreadOnly]"),
+                "NSDraggingSource 要求 MainThreadOnly"
+            );
+            assert!(src.contains("MainThreadMarker::new()"));
+        }
+
+        #[test]
+        fn source_outlives_the_async_session() {
+            let src = production();
+            assert!(
+                src.contains("mem::forget"),
+                "源对象必须活过 GetData，否则拖到一半被释放"
+            );
+        }
+
+        #[test]
+        fn drag_is_copy_only() {
+            // 拖出是复制语义：设备源文件不删（§5.4）。
+            let src = production();
+            assert!(src.contains("NSDragOperation::Copy"));
         }
     }
 }

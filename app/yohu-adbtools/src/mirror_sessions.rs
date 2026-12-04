@@ -88,17 +88,16 @@ pub async fn start(state: &AppState, req: MirrorStartRequest) -> Result<MirrorSt
         "mirror.start 返回"
     );
     if !result.adopted {
-        state.mirror_sessions.ledger.register_with(
-            &serial,
-            result.generation,
-            || {
+        state
+            .mirror_sessions
+            .ledger
+            .register_with(&serial, result.generation, || {
                 state.tasks.register(
                     format!("投屏: {serial}"),
                     crate::tasks::device_detail(&serial),
                     None,
                 )
-            },
-        );
+            });
     }
     if let Some(pipe) = state.mirror.frame_pipe(&serial) {
         state.present.attach(&serial, result.generation, pipe);

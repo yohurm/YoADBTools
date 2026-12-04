@@ -3,18 +3,18 @@
 //! 解码是否绑定（`bound`）是管道投影，只在 BindPipe/UnbindPipe 时写入，禁止另开 bool 双轨。
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use yohu_motion::MotionSpec;
 use yohu_mirror::content_size_usable;
+use yohu_motion::MotionSpec;
 use yohu_protocol::{layout_is_presentable, MirrorLayout, MirrorStageMode};
 
 use super::scale::{present_dest, Letterbox};
 
 pub use super::stage_copy::stage_copy;
+#[cfg(any(windows, target_os = "macos"))]
+pub use super::stage_palette::argb_to_rgba;
 pub use super::stage_palette::{
     host_corner_radius, stage_border_argb, stage_palette, stage_stroke_px, stage_type_px,
 };
-#[cfg(any(windows, target_os = "macos"))]
-pub use super::stage_palette::argb_to_rgba;
 
 pub struct ChromeSpec<'a> {
     pub mode: MirrorStageMode,
@@ -867,8 +867,8 @@ mod tests {
     }
 
     #[test]
-    fn pointer_injection_lives_in_the_control_hand() {
-        let hand = include_str!("control_hand.rs");
+    fn pointer_injection_lives_in_the_input_machine() {
+        let hand = include_str!("input/mod.rs");
         let windows = include_str!("windows/host.rs");
         let macos = include_str!("macos/host.rs");
         assert!(hand.contains("MirrorControlMessage::Touch"));
@@ -915,7 +915,7 @@ mod tests {
 
     #[test]
     fn lost_control_lifts_in_the_hand() {
-        let hand = include_str!("control_hand.rs");
+        let hand = include_str!("input/mod.rs");
         let windows = include_str!("windows/host.rs");
         let macos = include_str!("macos/host.rs");
         assert!(hand.contains("fn lift_without_control"));

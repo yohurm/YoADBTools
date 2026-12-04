@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc::Sender;
 use yohu_protocol::AppEvent;
 
-use super::control_hand::ControlHand;
+use super::input::InputMachine;
 use super::stage::Stage;
 
 pub struct PresentBeat {
@@ -146,12 +146,12 @@ pub fn open_pipe(beat: &mut PresentBeat, stage: &mut Stage, serial: String, gene
 }
 
 /// 管道松开。目标序列号对不上就不动。对上则抬起触控、清舞台、记下解开。
-pub fn release_pipe(stage: &mut Stage, hand: &mut ControlHand, target: &str) -> bool {
+pub fn release_pipe(stage: &mut Stage, hand: &mut InputMachine, target: &str) -> bool {
     if !target.is_empty() && stage.serial != target {
         return false;
     }
     let serial = stage.serial.clone();
-    hand.end_press(&serial);
+    hand.lift_all(&serial);
     stage.unbind();
     log_pipe_unbound(&serial);
     true
@@ -328,7 +328,7 @@ mod tests {
         assert!(!macos.contains("accept_presented_frame"));
     }
 
-    fn idle_hand() -> ControlHand {
+    fn idle_hand() -> InputMachine {
         use std::sync::Arc;
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
         let mirror = yohu_mirror::MirrorService::new(
@@ -339,8 +339,9 @@ mod tests {
             tx,
             std::env::temp_dir(),
             tokio_util::sync::CancellationToken::new(),
+            yohu_mirror::device_text_channel().0,
         );
-        ControlHand::new(mirror)
+        InputMachine::new(mirror)
     }
 
     #[test]
