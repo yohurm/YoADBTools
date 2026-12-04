@@ -64,4 +64,5 @@ export const EMPTY_PATH_CATALOG: AppPathCatalog = {
   library_file: "",
   exports_dir: "",
   drag_out_dir: "",
+  clipboard_dir: "",
 };

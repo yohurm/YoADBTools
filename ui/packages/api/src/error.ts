@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @yohu/api — invoke 失败一次解码为 IpcError { code, message }。
  * 壳 Result<T, IpcError> 到前端就是这个对象，不再嗅 string / {message}。
  */
@@ -13,6 +13,10 @@ const CODES: ReadonlySet<IpcErrorCode> = new Set([
   "not_found",
   "cancelled",
   "internal",
+  "clipboard_busy",
+  "clipboard_empty",
+  "clipboard_too_long",
+  "clipboard_unsupported",
 ]);
 
 function isIpcErrorCode(code: string): code is IpcErrorCode {

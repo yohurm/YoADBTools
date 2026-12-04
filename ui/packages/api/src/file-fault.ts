@@ -43,3 +43,13 @@ export function readlinkUnparseableText(path: string): string {
 }
 
 export const PROGRESS_JOIN = "传输进度任务已中断";
+
+/** 与 `yohu-files::FileError::TreeLimit` 同一句。剪贴板触顶只丢系统文件格式。 */
+export function treeLimitText(limit: number): string {
+  return `拖出目录超过 ${limit} 项`;
+}
+
+/** 与 `yohu-files::FileError::TreeDepth` 同一句。 */
+export function treeDepthText(depth: number): string {
+  return `拖出目录超过 ${depth} 层`;
+}

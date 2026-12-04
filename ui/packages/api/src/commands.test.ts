@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as commands from "./commands";
-import { deviceSetNightMode, deviceStatus, mirrorLayout, mirrorPointer, mirrorPresentSetActive, mirrorScreenshot, mirrorSession, mirrorStart, taskList } from "./commands";
+import { deviceSetNightMode, deviceStatus, mirrorClipboardPaste, mirrorInput, mirrorLayout, mirrorPresentSetActive, mirrorScreenshot, mirrorSession, mirrorStart, taskList } from "./commands";
 
 describe("mirror commands", () => {
   it("导出 layout / screenshot / start（无 Channel、无 status）", () => {
@@ -12,7 +12,8 @@ describe("mirror commands", () => {
     expect(typeof mirrorLayout).toBe("function");
     expect(typeof mirrorPresentSetActive).toBe("function");
     expect(typeof mirrorScreenshot).toBe("function");
-    expect(typeof mirrorPointer).toBe("function");
+    expect(typeof mirrorInput).toBe("function");
+    expect(typeof mirrorClipboardPaste).toBe("function");
     expect(typeof mirrorSession).toBe("function");
     expect(mirrorSession.length).toBe(0);
     expect(typeof taskList).toBe("function");

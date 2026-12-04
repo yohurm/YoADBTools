@@ -143,8 +143,17 @@ export type Density = "compact" | "comfortable";
 
 export type MirrorProtocol = "usb" | "wifi";
 
+/** 右键策略。`back` = `BACK_OR_SCREEN_ON`（灭屏则点亮，否则返回）。 */
+export type MirrorRightClick = "back" | "forward" | "none";
+
+/** 中键策略。`home` = Home。 */
+export type MirrorMiddleClick = "home" | "forward" | "none";
+
 /** 墙钟显示形状。终端默认 time_millis；日志默认 datetime_millis。 */
 export type TerminalTimeFormat = "time_millis" | "time" | "datetime_millis" | "datetime";
+
+/** 粘贴落点已存在时的策略。两种都不覆盖（ADR-v6-051）。 */
+export type PasteConflict = "rename" | "skip";
 
 export interface AppSettings {
   adb_path: string;
@@ -166,8 +175,16 @@ export interface AppSettings {
   mirror_protocol: MirrorProtocol;
   mirror_force_forward: boolean;
   mirror_openh264: boolean;
+  /** 右键策略：`back` 默认 / `forward` / `none`。 */
+  mirror_right_click: MirrorRightClick;
+  /** 中键策略：`home` 默认 / `forward` / `none`。 */
+  mirror_middle_click: MirrorMiddleClick;
+  /** 设备 → 本机文本剪贴板同步（默认开）。 */
+  mirror_clipboard_sync: boolean;
   terminal_prepend_adb: boolean;
   files_drop_into_folder: boolean;
+  /** 粘贴落点已存在时的策略。两种都不覆盖。 */
+  files_paste_conflict: PasteConflict;
   terminal_time_format: TerminalTimeFormat;
   terminal_library_expand: LibraryExpand;
 }
@@ -203,8 +220,12 @@ export type SettingKey =
   | "mirror_protocol"
   | "mirror_force_forward"
   | "mirror_openh264"
+  | "mirror_right_click"
+  | "mirror_middle_click"
+  | "mirror_clipboard_sync"
   | "terminal_prepend_adb"
   | "files_drop_into_folder"
+  | "files_paste_conflict"
   | "terminal_time_format"
   | "terminal_library_expand";
 
@@ -239,8 +260,12 @@ export const SETTING_KEYS = {
   mirror_protocol: "mirror_protocol",
   mirror_force_forward: "mirror_force_forward",
   mirror_openh264: "mirror_openh264",
+  mirror_right_click: "mirror_right_click",
+  mirror_middle_click: "mirror_middle_click",
+  mirror_clipboard_sync: "mirror_clipboard_sync",
   terminal_prepend_adb: "terminal_prepend_adb",
   files_drop_into_folder: "files_drop_into_folder",
+  files_paste_conflict: "files_paste_conflict",
   terminal_time_format: "terminal_time_format",
   terminal_library_expand: "terminal_library_expand",
 } as const satisfies { readonly [K in SettingKey]: K };
@@ -271,6 +296,8 @@ export interface AppPathCatalog {
   library_file: string;
   exports_dir: string;
   drag_out_dir: string;
+  /** 文件页剪贴板会话目录。 */
+  clipboard_dir: string;
 }
 
 /** `system.info`：关于 / 诊断。 */
@@ -314,7 +341,9 @@ export type TransferFault =
   | { kind: "shell_ended" }
   | { kind: "shell_exec" }
   | { kind: "tool_unavailable" }
-  | { kind: "progress_join" };
+  | { kind: "progress_join" }
+  | { kind: "tree_limit"; limit: number }
+  | { kind: "tree_depth"; depth: number };
 
 export interface TransferProgress {
   id: number;
@@ -342,6 +371,97 @@ export interface RemoteEntry {
   link_target?: string;
   /** 修改时间（`YYYY-MM-DD HH:mm:ss`；`ls -lla` 规范化后） */
   mtime?: string;
+}
+
+// ===== clipboard（ADR-v6-051）=====
+
+/** 一次复制/剪切的一条。清单里已有这些字段，不再 ls。 */
+export interface ClipboardItem {
+  /** 设备绝对路径。 */
+  remote: string;
+  /** 末段名。私有格式与纯文本都用它。 */
+  name: string;
+  kind: EntryKind;
+  /** 文件字节数；目录为 0。 */
+  size: number;
+}
+
+export type ClipboardMode = "copy" | "cut";
+
+export interface ClipboardWriteRequest {
+  serial: string;
+  /** 服务目录描述符树（`list_tree` 走浏览会话）。 */
+  generation: number;
+  mode: ClipboardMode;
+  items: ClipboardItem[];
+}
+
+/** 本次写进剪贴板的格式。 */
+export type ClipboardFormat =
+  | "preferred_drop_effect"
+  | "file_group_descriptor"
+  | "file_contents"
+  | "host_file_urls"
+  | "file_drop"
+  | "plain_text"
+  | "device_list";
+
+export interface ClipboardWriteResult {
+  formats: ClipboardFormat[];
+  /** 目录描述符树仍在后台展开。 */
+  expanding: boolean;
+  /** 树触顶。只丢系统文件格式，私有格式照写。 */
+  tree_fault?: TransferFault;
+}
+
+/** 私有格式载荷。应用内粘贴只认这一份，从不枚举目录。 */
+export interface ClipboardDeviceSource {
+  serial: string;
+  generation: number;
+  cut: boolean;
+  items: ClipboardItem[];
+}
+
+/** `clipboard.read` 结果：只元数据，不回字节。 */
+export interface ClipboardSnapshot {
+  device?: ClipboardDeviceSource;
+  /** 本机绝对路径（`CF_HDROP` / `NSPasteboardTypeFileURL`）。 */
+  host_paths: string[];
+  /** 纯文本原文。 */
+  text?: string;
+}
+
+/** `clipboard.paste` 请求。冲突策略与 `generation` 都不在这里。 */
+export interface ClipboardPasteRequest {
+  serial: string;
+  /** 落点目录（设备绝对路径）。 */
+  dest_dir: string;
+}
+
+/** 粘贴路由。壳按「私有格式 > 本机文件 > 文本」判定。 */
+export type PasteRoute = "device_copy" | "device_move" | "host_relay" | "host_push" | "empty";
+
+export interface ClipboardPasteTicket {
+  job_id: number;
+  route: PasteRoute;
+  /** 计划处理条数（`empty` 为 0）。 */
+  planned: number;
+}
+
+export interface PasteSkip {
+  name: string;
+  fault: TransferFault;
+}
+
+export type PasteState = "running" | "done" | "failed" | "cancelled";
+
+/** `clipboard/paste` 事件负载。终态必达。 */
+export interface PasteProgress {
+  job_id: number;
+  state: PasteState;
+  done: number;
+  planned: number;
+  skipped?: PasteSkip[];
 }
 
 // ===== commands DTO =====
@@ -589,34 +709,59 @@ export interface MirrorStartRequest {
   session_quality_touched: boolean;
 }
 
-export type MirrorControlMessage =
-  | { kind: "touch"; action: number; x: number; y: number; width: number; height: number }
-  | { kind: "key"; keycode: number; down: boolean }
+export type MirrorPointerPhase = "down" | "move" | "up" | "cancel";
+
+/** 鼠标按钮语义（不含 Android 位值；位值只在 core）。 */
+export type MirrorPointerButton = "primary" | "secondary" | "middle" | "fourth" | "fifth";
+
+/** 键盘修饰位（DOM 语义）。 */
+export interface MirrorKeyMeta {
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  meta: boolean;
+}
+
+/** 设备栏语义键。映射 keycode 只在 core。 */
+export type MirrorDeviceKey =
+  | "back"
+  | "home"
+  | "app_switch"
+  | "volume_up"
+  | "volume_down"
+  | "power"
+  | "brightness_up"
+  | "brightness_down";
+
+/** 非按键设备命令。`BACK_OR_SCREEN_ON` 不在此列（由右键映射）。 */
+export type MirrorDeviceCommand =
   | { kind: "display_power"; on: boolean }
-  | { kind: "back_or_screen_on" }
   | { kind: "expand_notification" }
   | { kind: "expand_settings" }
   | { kind: "collapse_panels" }
-  | { kind: "rotate_device" };
+  | { kind: "rotate_device" }
+  | { kind: "clipboard_copy" }
+  | { kind: "clipboard_cut" };
 
-export interface MirrorInjectRequest {
+/** 语义输入事件（`mirror.input` 的唯一词汇）。 */
+export type MirrorInputEvent =
+  | { kind: "pointer"; phase: MirrorPointerPhase; button: MirrorPointerButton; x: number; y: number; shift: boolean }
+  | { kind: "wheel"; x: number; y: number; h: number; v: number }
+  | { kind: "key"; code: string; down: boolean; repeat: boolean; meta: MirrorKeyMeta }
+  | { kind: "text"; text: string }
+  | { kind: "device_key"; key: MirrorDeviceKey }
+  | { kind: "device_command"; command: MirrorDeviceCommand };
+
+/** `mirror.input` 请求：一帧一包，唯一输入入口。 */
+export interface MirrorInputBatch {
   serial: string;
-  message: MirrorControlMessage;
+  /** UI 已知的会话世代；`0` 或与壳不符 → 整批丢弃。 */
+  generation: number;
+  events: MirrorInputEvent[];
 }
 
 /** 舞台内容模式（壳 chrome 仍用）。文案与色值在壳 chrome，不进 layout。 */
 export type MirrorStageMode = "empty" | "loading" | "paused" | "video";
-
-/** 舞台指针种类（`mirror.pointer`）。 */
-export type MirrorPointerKind = "down" | "move" | "up" | "leave";
-
-/** 与 `mirror.layout` 同一套主窗客户区物理坐标。UI 不算 dest。 */
-export interface MirrorPointer {
-  serial: string;
-  kind: MirrorPointerKind;
-  x: number;
-  y: number;
-}
 
 /** 可用区相对主窗客户区的物理像素矩形（`mirror.layout`）。占用与 chrome 不在本 DTO。 */
 export interface MirrorLayout {
@@ -702,7 +847,18 @@ export type AppEvent =
       hole_body: string;
     }
   | { kind: "mirrorPainted"; serial: string; generation: number; painted_fps: number }
+  | {
+      kind: "mirrorClipboard";
+      serial: string;
+      direction: MirrorClipboardDirection;
+      chars: number;
+      ok: boolean;
+      truncated: boolean;
+    }
   | { kind: "updateProgress" } & UpdateProgress;
+
+/** 文本剪贴板同步方向（与 yohu-protocol::ClipboardDirection 一致）。 */
+export type MirrorClipboardDirection = "device_to_host" | "host_to_device";
 
 /** 事件名常量（与 yohu-protocol::event_names 一致）。 */
 export const EVENT_NAMES = {
@@ -719,6 +875,7 @@ export const EVENT_NAMES = {
   mirrorState: "mirror/state",
   mirrorPresent: "mirror/present",
   mirrorPainted: "mirror/painted",
+  mirrorClipboard: "mirror/clipboard",
   updateProgress: "update/progress",
 } as const;
 
@@ -731,7 +888,11 @@ export type IpcErrorCode =
   | "adb_error"
   | "not_found"
   | "cancelled"
-  | "internal";
+  | "internal"
+  | "clipboard_busy"
+  | "clipboard_empty"
+  | "clipboard_too_long"
+  | "clipboard_unsupported";
 
 export interface IpcError {
   code: IpcErrorCode;

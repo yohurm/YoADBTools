@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { DEFAULT_BROWSE_ROOT, ModuleId, ModuleTitle, SAFETY_ROOTS } from "./identity";
 import { COMMAND_BLOCK_GAPS_MS, COMMAND_LIBRARY_SCHEMA_VERSION } from "./library";
-import { AndroidKey, MIRROR_MIN_LAYOUT_PX } from "./scrcpy";
+import { MIRROR_INPUT_BATCH_MAX, MIRROR_MIN_LAYOUT_PX } from "./scrcpy";
 import {
   isLogColorScheme,
   LOG_COLOR_SCHEME_CATALOG,
@@ -27,7 +27,7 @@ import {
   LOG_LINE_LAYOUT_DEFAULT,
 } from "./log-line-layout";
 import { APP_SETTINGS_DEFAULT } from "./settings-defaults";
-import { EVENT_NAMES, type AppEvent, type BrowseAttach, type Density, type DeviceStatus, type DragOutRequest, type EvalResult, type LibraryExpand, type LogColorScheme, type LogDisplayColumns, type LogFilter, type LogLine, type LogLineLayout, type MirrorControlMessage, type MirrorLayout, type MirrorPointer, type MirrorStartRequest, type RemoteEntry, type RemoteUpdate, type SettingValue, type TaskInfo, type Theme, type TransferProgress, type TransferRequest, type UpdateChannelInfo, type UpdateDownloadRequest, type UpdateProgress } from "./types";
+import { EVENT_NAMES, type AppEvent, type BrowseAttach, type ClipboardItem, type ClipboardPasteRequest, type ClipboardPasteTicket, type ClipboardWriteRequest, type Density, type DeviceStatus, type DragOutRequest, type EvalResult, type LibraryExpand, type LogColorScheme, type LogDisplayColumns, type LogFilter, type LogLine, type LogLineLayout, type MirrorInputBatch, type MirrorInputEvent, type MirrorLayout, type MirrorStartRequest, type RemoteEntry, type RemoteUpdate, type SettingValue, type TaskInfo, type Theme, type TransferProgress, type TransferRequest, type UpdateChannelInfo, type UpdateDownloadRequest, type UpdateProgress } from "./types";
 
 describe("wire 契约：与 yohu-protocol serde 输出一致", () => {
   it("LogLine 字段为 snake_case", () => {
@@ -120,27 +120,27 @@ describe("wire 契约：与 yohu-protocol serde 输出一致", () => {
     });
   });
 
-  it("MirrorControlMessage 内部 tag 为 snake_case kind（与 mirror.rs serde 一致）", () => {
-    const touch: MirrorControlMessage = { kind: "touch", action: 1, x: 2, y: 3, width: 4, height: 5 };
-    expect(JSON.parse(JSON.stringify(touch))).toEqual({
-      kind: "touch",
-      action: 1,
-      x: 2,
-      y: 3,
-      width: 4,
-      height: 5,
-    });
-    for (const msg of [
-      { kind: "key" as const, keycode: 4, down: true },
-      { kind: "display_power" as const, on: true },
-      { kind: "back_or_screen_on" as const },
-      { kind: "expand_notification" as const },
-      { kind: "expand_settings" as const },
-      { kind: "collapse_panels" as const },
-      { kind: "rotate_device" as const },
-    ]) {
-      expect(JSON.parse(JSON.stringify(msg))).toEqual(msg);
+  it("MirrorInputEvent 内部 tag 为 snake_case kind（与 mirror.rs serde 一致）", () => {
+    const events: MirrorInputEvent[] = [
+      { kind: "pointer", phase: "down", button: "primary", x: 1, y: 2, shift: false },
+      { kind: "wheel", x: 1, y: 2, h: 0, v: 1 },
+      { kind: "key", code: "KeyA", down: true, repeat: false, meta: { ctrl: false, alt: false, shift: false, meta: false } },
+      { kind: "text", text: "中" },
+      { kind: "device_key", key: "home" },
+      { kind: "device_command", command: { kind: "clipboard_copy" } },
+    ];
+    for (const ev of events) {
+      expect(JSON.parse(JSON.stringify(ev))).toEqual(ev);
     }
+  });
+
+  it("MirrorInputBatch 携带 generation 与 events", () => {
+    const batch: MirrorInputBatch = {
+      serial: "S1",
+      generation: 3,
+      events: [{ kind: "device_key", key: "back" }],
+    };
+    expect(JSON.parse(JSON.stringify(batch))).toEqual(batch);
   });
 
   it("MirrorStartRequest 字段为 snake_case", () => {
@@ -155,16 +155,6 @@ describe("wire 契约：与 yohu-protocol serde 输出一致", () => {
       control: false,
       connection: "usb",
       session_quality_touched: false,
-    });
-  });
-
-  it("MirrorPointer 为 avail 指针，snake_case kind", () => {
-    const pointer: MirrorPointer = { serial: "S1", kind: "down", x: 10, y: 20 };
-    expect(JSON.parse(JSON.stringify(pointer))).toEqual({
-      serial: "S1",
-      kind: "down",
-      x: 10,
-      y: 20,
     });
   });
 
@@ -401,8 +391,12 @@ describe("wire 契约：与 yohu-protocol serde 输出一致", () => {
         mirror_protocol: "usb",
         mirror_force_forward: false,
         mirror_openh264: true,
+        mirror_right_click: "back",
+        mirror_middle_click: "home",
+        mirror_clipboard_sync: true,
         terminal_prepend_adb: false,
         files_drop_into_folder: false,
+        files_paste_conflict: "rename",
         terminal_time_format: "time_millis",
         terminal_library_expand: { mode: "collapsed", ids: [] },
       },
@@ -418,15 +412,14 @@ describe("wire 契约：与 yohu-protocol serde 输出一致", () => {
     expect(MIRROR_MIN_LAYOUT_PX).toBe(64);
   });
 
-  it("AndroidKey 与 yohu-protocol::android_key 对齐", () => {
-    expect(AndroidKey.Home).toBe(3);
-    expect(AndroidKey.Back).toBe(4);
-    expect(AndroidKey.VolumeUp).toBe(24);
-    expect(AndroidKey.VolumeDown).toBe(25);
-    expect(AndroidKey.Power).toBe(26);
-    expect(AndroidKey.AppSwitch).toBe(187);
-    expect(AndroidKey.BrightnessDown).toBe(220);
-    expect(AndroidKey.BrightnessUp).toBe(221);
+  it("MIRROR_INPUT_BATCH_MAX 与 yohu-protocol::mirror 对齐（单一定义点）", () => {
+    expect(MIRROR_INPUT_BATCH_MAX).toBe(32);
+  });
+
+  it("UI 不再持有 AndroidKey：数值单源在 core 的 android_key / mirror_key", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const scrcpy = readFileSync(resolve(here, "scrcpy.ts"), "utf8");
+    expect(scrcpy).not.toContain("AndroidKey");
   });
 
   it("ModuleId / ModuleTitle 与 yohu-protocol 对齐", () => {
@@ -544,6 +537,49 @@ describe("wire 契约：与 yohu-protocol serde 输出一致", () => {
     expect(EVENT_NAMES.devicesChanged).toBe("devices/changed");
     expect(EVENT_NAMES.deviceStatus).toBe("device/status");
     expect(EVENT_NAMES.updateProgress).toBe("update/progress");
+  });
+
+  it("剪贴板 wire：snake_case 与事件名（ADR-v6-051）", () => {
+    const req: ClipboardWriteRequest = {
+      serial: "S1",
+      generation: 3,
+      mode: "cut",
+      items: [{ remote: "/sdcard/a.txt", name: "a.txt", kind: "file", size: 12 }],
+    };
+    expect(Object.keys(req).sort()).toEqual(["generation", "items", "mode", "serial"]);
+    const firstItem: ClipboardItem = req.items[0] ?? {
+      remote: "",
+      name: "",
+      kind: "file",
+      size: 0,
+    };
+    expect(Object.keys(firstItem).sort()).toEqual(["kind", "name", "remote", "size"]);
+
+    const paste: ClipboardPasteRequest = { serial: "S1", dest_dir: "/sdcard/DCIM" };
+    expect(Object.keys(paste).sort()).toEqual(["dest_dir", "serial"]);
+
+    const ticket: ClipboardPasteTicket = { job_id: 1, route: "device_move", planned: 2 };
+    expect(Object.keys(ticket).sort()).toEqual(["job_id", "planned", "route"]);
+
+    // `PasteRoute` / `PasteState` 的 wire 值是 snake_case（Rust `rename_all = "snake_case"`）。
+    for (const route of ["device_copy", "device_move", "host_relay", "host_push", "empty"] as const) {
+      expect(route).toMatch(/^[a-z_]+$/);
+    }
+    for (const state of ["running", "done", "failed", "cancelled"] as const) {
+      expect(state).toMatch(/^[a-z]+$/);
+    }
+
+    // 剪贴板事件名走 `/`（ADR-v6-020），不进 EVENT_NAMES。
+    expect("clipboard/ready").toContain("/");
+    expect("clipboard/paste").toContain("/");
+  });
+
+  it("剪贴板不重复声明冲突策略与 generation（唯一主人在设置）", () => {
+    // `ClipboardPasteRequest` 只收 serial + dest_dir：冲突来自 `files_paste_conflict`，
+    // 落点 generation 由壳在 `copy_batch` 内自证。
+    const paste: ClipboardPasteRequest = { serial: "S1", dest_dir: "/sdcard" };
+    expect(paste).not.toHaveProperty("conflict");
+    expect(paste).not.toHaveProperty("generation");
   });
 });
 

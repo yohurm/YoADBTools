@@ -4,7 +4,7 @@
 
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-import { EVENT_NAMES, type AppEvent } from "./types";
+import { EVENT_NAMES, type AppEvent, type ClipboardWriteResult, type PasteProgress } from "./types";
 
 function on<K extends AppEvent["kind"]>(
   name: string,
@@ -54,5 +54,18 @@ export const onMirrorPresent = (h: (e: Extract<AppEvent, { kind: "mirrorPresent"
 export const onMirrorPainted = (h: (e: Extract<AppEvent, { kind: "mirrorPainted" }>) => void) =>
   on(EVENT_NAMES.mirrorPainted, h);
 
+export const onMirrorClipboard = (h: (e: Extract<AppEvent, { kind: "mirrorClipboard" }>) => void) =>
+  on(EVENT_NAMES.mirrorClipboard, h);
+
 export const onUpdateProgress = (h: (e: Extract<AppEvent, { kind: "updateProgress" }>) => void) =>
   on(EVENT_NAMES.updateProgress, h);
+
+/**
+ * 剪贴板事件（ADR-v6-051 §8.2）。两个事件名用 `/`（ADR-v6-020），
+ * 且不并进 `AppEvent`（它们是剪贴板专有负载，不是全局事件流的一部分）。
+ */
+export const onClipboardReady = (h: (e: ClipboardWriteResult) => void): Promise<UnlistenFn> =>
+  listen<ClipboardWriteResult>("clipboard/ready", (event) => h(event.payload));
+
+export const onClipboardPaste = (h: (e: PasteProgress) => void): Promise<UnlistenFn> =>
+  listen<PasteProgress>("clipboard/paste", (event) => h(event.payload));

@@ -46,10 +46,14 @@ import type {
   UpdateDownloadAccepted,
   MirrorStart,
   MirrorStartRequest,
-  MirrorInjectRequest,
+  MirrorInputBatch,
   MirrorLayout,
-  MirrorPointer,
   MirrorScreenshotRequest,
+  ClipboardWriteRequest,
+  ClipboardWriteResult,
+  ClipboardSnapshot,
+  ClipboardPasteRequest,
+  ClipboardPasteTicket,
 } from "./types";
 
 // ===== device =====
@@ -124,6 +128,19 @@ export const filesRename = (req: RenameRequest) => invoke<void>("files.rename", 
 
 export const filesDragOut = (req: DragOutRequest) => invoke<void>("files.dragOut", { req });
 
+// ===== clipboard（ADR-v6-051）=====
+
+export const clipboardWrite = (req: ClipboardWriteRequest) =>
+  invoke<ClipboardWriteResult>("clipboard.write", { req });
+
+export const clipboardRead = () => invoke<ClipboardSnapshot>("clipboard.read");
+
+export const clipboardPaste = (req: ClipboardPasteRequest) =>
+  invoke<ClipboardPasteTicket>("clipboard.paste", { req });
+
+export const clipboardCancel = (jobId: number) =>
+  invoke<void>("clipboard.cancel", { jobId });
+
 // ===== log =====
 
 export const logCaptureStart = (serial: string) =>
@@ -159,8 +176,8 @@ export const mirrorStart = (req: MirrorStartRequest) =>
 
 export const mirrorStop = (serial: string) => invoke<void>("mirror.stop", { serial });
 
-export const mirrorInject = (req: MirrorInjectRequest) =>
-  invoke<void>("mirror.inject", { req });
+/** 唯一输入入口（ADR-v6-052）：一帧一包，语义事件由壳翻译成控制字节。 */
+export const mirrorInput = (req: MirrorInputBatch) => invoke<void>("mirror.input", { req });
 
 export const mirrorCloseControl = (serial: string) =>
   invoke<void>("mirror.closeControl", { serial });
@@ -174,7 +191,18 @@ export const mirrorLayout = (req: MirrorLayout) => invoke<void>("mirror.layout",
 /** 当前投屏投影。hydrate 读一次。 */
 export const mirrorSession = () => invoke<MirrorSessionSnapshot[]>("mirror.session");
 
-export const mirrorPointer = (req: MirrorPointer) => invoke<void>("mirror.pointer", { req });
+/** 本机剪贴板 → 设备：`SET_CLIPBOARD(paste=false)` + 转发 `Ctrl+V`（只粘一次）。 */
+export const mirrorClipboardPaste = (serial: string) =>
+  invoke<{ chars: number; truncated: boolean }>("mirror.clipboard.paste", { serial });
+
+/**
+ * 指定文本 → 设备：同一条 `SET_CLIPBOARD(paste=false)` + `Ctrl+V`，但不读本机剪贴板。
+ *
+ * 非 ASCII（CJK / emoji）走这条：`INJECT_TEXT` 送不了这些字形，
+ * 而读本机剪贴板会粘出上一次复制的东西。
+ */
+export const mirrorClipboardSend = (serial: string, text: string) =>
+  invoke<{ chars: number; truncated: boolean }>("mirror.clipboard.send", { serial, text });
 
 export const mirrorScreenshot = (req: MirrorScreenshotRequest) =>
   invoke<void>("mirror.screenshot", { req });
