@@ -31,7 +31,7 @@
  * 注意：`itemHeight` / `overscan` / `rowHeight` 为功能性配置项（非主题 token），
  * 由调用方指定，仅用于定位计算；所有配色/字号/间距仍走 tokens。
  */
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import type { Accessor, Component, JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { YoListFrame, listFrameBox } from "../list-frame";
@@ -199,6 +199,8 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
 
   const [origin, setOrigin] = createSignal(0);
   const [viewportHeight, setViewportHeight] = createSignal(0);
+  /** 视口内容盒宽缓存。渲染热路径只读信号，禁止每行/每批重新量样式。 */
+  const [viewWidth, setViewWidth] = createSignal(0);
   const [focusTick, setFocusTick] = createSignal(0);
   const [focusKey, setFocusKey] = createSignal<string | number | null>(null);
   const [barReady, setBarReady] = createSignal(false);
@@ -216,11 +218,32 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
   function noteViewport(container: HTMLElement): void {
     setViewportHeight(container.clientHeight);
   }
+
+  /** 热路径视口高：优先缓存（RO 维护）；仅缓存未建立时回落读盒（测试/首帧）。 */
+  function viewBlockSize(): number {
+    const cached = viewportHeight();
+    return cached > 0 ? cached : container?.clientHeight ?? 0;
+  }
+
+  /** 只在 attach / 尺寸变化 / 溢出让轨变化后量一次。 */
+  function refreshViewWidth(): void {
+    if (!container) return;
+    const width = measureVirtualViewContentWidth(container);
+    if (width !== viewWidth()) setViewWidth(width);
+  }
   let focusAttempts = 0;
   let isAutoScrolling = false;
   let autoScrollReset = 0;
   let lastAtBottom = true;
   let lastAtTop = true;
+  /**
+   * 跟尾闸门：视口是否还在我们上一次钉尾的位置上。
+   * 用户手势把视口拖离尾部后置 false —— 之后任何数据批都不得把视口拉回尾。
+   * 只由三处置位：程序化钉尾 / 用户手势同步判定 / 外部重新请求跟尾。
+   */
+  let linePinned = true;
+  /** 上一轮读到的跟滚标志。false→true 是「外部重新请求跟尾」，要重新接管视口。 */
+  let lineFollowed = false;
   let slotCache: number[] = [];
   let scrollerHandle: YoScrollerHandle | undefined;
   let inner: HTMLDivElement | undefined;
@@ -263,28 +286,67 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
       scale.at,
       props.items().length,
       itemHeight(),
-      container?.clientHeight ?? viewportHeight(),
+      viewBlockSize(),
     );
   };
 
   const measureAtBottom = (): boolean => {
     if (!container || !scrollerHandle) return true;
-    return isStuckToBottom(extentBlock(), container.clientHeight, scrollerHandle.offset());
+    return isStuckToBottom(extentBlockMemo(), viewBlockSize(), scrollerHandle.offset());
   };
 
-  const emitAtBottom = (): void => {
-    if (!props.onAtBottomChange) return;
-    if (lineSync) return;
-    const atBottom = measureAtBottom();
-    if (lineScale() && props.autoScrollToBottom?.() && !atBottom) return;
+  /**
+   * 行号滚轴下的触底判据：末行是否已进视口。
+   * 不能用 `measureAtBottom`：`lineCovers()` 时内层只有视口高、偏移恒 0，
+   * 拿「总高 − 视口 − 偏移」算会永远判成不在底部，跟尾中的用户滚动就会被误判成冻结。
+   */
+  const lineAtTail = (): boolean => {
+    const scale = lineScale();
+    if (!scale) return measureAtBottom();
+    const height = itemHeight();
+    if (height <= 0) return true;
+    const first = indexFromOffset(scrollerOffset(), height);
+    return indexAtTail(first, indexViewRows(viewBlockSize(), height), scale.total);
+  };
+
+  /**
+   * 触底状态唯一上报口：值不变不喊，变了才写 lastAtBottom 并通知调用方。
+   * 跟尾（回底恢复）与冻结（离开底部）都走这一条，禁止各处自己比对 lastAtBottom。
+   */
+  const reportAtBottom = (atBottom: boolean): void => {
     if (!shouldEmitAtBottom(isAutoScrolling, atBottom, lastAtBottom)) return;
     lastAtBottom = atBottom;
-    props.onAtBottomChange(atBottom);
+    props.onAtBottomChange?.(atBottom);
+  };
+
+  /**
+   * 程序化滚动后的触底观测（钉尾 / 尺寸变化 / 换文档后）。
+   * 跟尾时只报「回到尾部」：离开底部由 `noteUserScroll` 在事件里同步判，
+   * 不在这里补——否则程序化钉尾前后的短暂未对齐会被当成用户离开。
+   */
+  const emitAtBottom = (): void => {
+    if (lineSync || isAutoScrolling) return;
+    const atBottom = lineAtTail();
+    if (lineScale() && props.autoScrollToBottom?.() && !atBottom) return;
+    reportAtBottom(atBottom);
+  };
+
+  /**
+   * 用户手势（滚轮 / 拖轨 / 翻页 / 键盘）后的同步判定。
+   * 必须同步：排进 rAF 再判，下一批数据已经把视口钉回尾部，用户的滚动就被吃掉
+   * ——「上滑查看被自动下滑」正是这条竞态。判定同时更新跟尾闸门。
+   */
+  const noteUserScroll = (): void => {
+    if (lineSync || isAutoScrolling) return;
+    const atBottom = lineAtTail();
+    if (lineScale()) linePinned = atBottom;
+    reportAtBottom(atBottom);
   };
 
   const snapToBottom = (): void => {
     if (!scrollerHandle) return;
     isAutoScrolling = true;
+    linePinned = true;
     scrollerHandle.scrollToEnd();
     adoptWindow();
     if (typeof requestAnimationFrame === "function") {
@@ -302,7 +364,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
 
   const frameHeight = (): number => {
     if (!lineCovers()) return pageHeight();
-    const view = container?.clientHeight || viewportHeight();
+    const view = viewBlockSize();
     return Math.max(view, itemHeight());
   };
 
@@ -324,7 +386,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
 
   const adoptWindow = (block = scrollerOffset()): void => {
     if (!container) return;
-    const view = container.clientHeight;
+    const view = viewBlockSize();
     if (view !== viewportHeight()) setViewportHeight(view);
     const height = itemHeight();
     const scale = lineScale();
@@ -349,14 +411,6 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     emitAtBottom();
   };
 
-  createEffect(() => {
-    void extentBlock();
-    void innerWidth();
-    const api = scrollerHandle;
-    if (!api) return;
-    queueMicrotask(() => api.sync());
-  });
-
   const poolSize = createMemo(() =>
     virtualPoolSize(viewportHeight(), itemHeight(), overscan(), props.items().length),
   );
@@ -368,7 +422,15 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     return slotCache;
   });
 
-  const flowWindow = createMemo(() => virtualFlowWindow(origin(), poolSize(), props.items().length));
+  /** flow 按条目身份（稳定引用）给 For：追加批次只挂新行，已画行不重绑/不重算样式。 */
+  const flowItems = createMemo(() => {
+    const items = props.items();
+    const window = virtualFlowWindow(origin(), poolSize(), items.length);
+    if (window.length === 0) return [];
+    const start = window[0]!;
+    const end = window[window.length - 1]! + 1;
+    return items.slice(start, end);
+  });
 
   const findRowElement = (key: string | number): HTMLElement | null => {
     if (!container) return null;
@@ -396,11 +458,27 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     }),
   );
 
-  const viewContentWidth = (): number => measureVirtualViewContentWidth(container);
+  const viewContentWidth = (): number => viewWidth();
 
-  const innerWidth = (): number => virtualInnerWidth(props.contentWidth?.() ?? 0, viewContentWidth());
+  const contentInline = createMemo(() =>
+    virtualInnerWidth(props.contentWidth?.() ?? 0, viewWidth()),
+  );
 
-  const scrollerAxis = (): ScrollerAxis => (innerWidth() > 0 ? "both" : "block");
+  const innerWidth = (): number => contentInline();
+
+  /** 数值 memo：实时日志每批 items 引用都变，但几何值不变时不得再推 Scroller / DOM。 */
+  const extentBlockMemo = createMemo(() => extentBlock());
+  const frameHeightMemo = createMemo(() => frameHeight());
+
+  createEffect(() => {
+    void extentBlockMemo();
+    void contentInline();
+    const api = scrollerHandle;
+    if (!api) return;
+    queueMicrotask(() => api.sync());
+  });
+
+  const scrollerAxis = createMemo((): ScrollerAxis => (contentInline() > 0 ? "both" : "block"));
 
   const currentHotKey = (): string | number | null => props.hotKey?.() ?? null;
 
@@ -411,7 +489,9 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     if (key == null || !container) return null;
     const index = virtualIndexOfKey(props.items(), key, props.getItemKey);
     if (index < 0) return null;
-    return listFrameBox(virtualIndicatorBox(index, itemHeight(), viewContentWidth()));
+    // 投放框是低频路径；未量到才当场补一次，不污染日志滚动热路径。
+    const width = viewContentWidth() || measureVirtualViewContentWidth(container);
+    return listFrameBox(virtualIndicatorBox(index, itemHeight(), width));
   };
 
   const rowSnapshot = (row: { index: number; key: string | number }) => {
@@ -513,7 +593,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     const top = virtualNearestScrollTop(
       virtualRowTop(index, height),
       height,
-      container.clientHeight,
+      viewBlockSize(),
       scrollerHandle.offset(),
     );
     if (top !== scrollerHandle.offset()) {
@@ -553,6 +633,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
   onMount(() => {
     if (container) {
       noteViewport(container);
+      refreshViewWidth();
       if (props.autoScrollToBottom?.() && !lineScale()) {
         snapToBottom();
       }
@@ -560,6 +641,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
         const observer = new ResizeObserver(() => {
           if (container) {
             noteViewport(container);
+            refreshViewWidth();
             if (props.autoScrollToBottom?.() && !lineScale()) snapToBottom();
           }
         });
@@ -641,7 +723,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
         style={(() => {
           const current = bound();
           if (virtualListLayoutIsFlow(layout())) {
-            return virtualFlowRowStyle(itemHeight(), current != null, innerWidth());
+            return virtualFlowRowStyle(itemHeight(), current != null, 0);
           }
           const drag = reorder.session();
           const shift =
@@ -689,6 +771,47 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     );
   };
 
+  /**
+   * flow 行：身份 = 条目本身。追加/裁头只动首尾，已挂行 Node/标记 span 全部复用，
+   * 不再每批把整个可视窗口重绑（那是日志样式重算 9k 元素的根因）。
+   * flow 只在 document 未选/未换位时出现，行不参与焦点选择。
+   */
+  const FlowRow = (rowProps: { item: T; index: number }) => {
+    const key = () => virtualRowKey(rowProps.item, rowProps.index, props.getItemKey);
+    const attrs = () =>
+      virtualRowAttrs({
+        key: key(),
+        selectable: false,
+        selected: false,
+        active: false,
+        selectionEmpty: true,
+        isFirstVisible: false,
+      });
+    return (
+      <YoListRow
+        class="yohu-virtual-list__row"
+        tone={tone()}
+        radius={props.rowRadius}
+        selected={false}
+        hot={isListRowHot(key(), currentHotKey())}
+        selectable={false}
+        dataKey={attrs()["data-key"]}
+        role={attrs().role}
+        ariaSelected={attrs()["aria-selected"]}
+        tabIndex={attrs().tabIndex}
+        style={virtualFlowRowStyle(itemHeight(), true, 0)}
+        onContextMenu={(event) => {
+          if (!props.onRowContextMenu) return;
+          event.preventDefault();
+          event.stopPropagation();
+          props.onRowContextMenu(rowProps.item, key(), event);
+        }}
+      >
+        <Dynamic component={props.renderRow} item={rowProps.item} index={rowProps.index} />
+      </YoListRow>
+    );
+  };
+
   const moveLine = (top: number): void => {
     const api = scrollerHandle;
     if (lineFrame !== 0 && typeof cancelAnimationFrame === "function") {
@@ -703,7 +826,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
 
   createEffect(() => {
     const scale = lineScale();
-    const view = container?.clientHeight || viewportHeight();
+    const view = viewBlockSize();
     const height = itemHeight();
     const follow = props.autoScrollToBottom?.() ?? false;
     const drop = props.docShift?.() ?? 0;
@@ -713,11 +836,22 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     const delta = drop - lineSeenDrop;
     lineSeenDrop = drop;
     if (at !== lineSeenAt) lineAsked = -1;
-    if (follow) {
+    if (follow !== lineFollowed) {
+      lineFollowed = follow;
+      // 外部重新请求跟尾（回到底部 / 「N 条新日志」按钮）：重新接管视口。
+      if (follow) linePinned = true;
+    }
+    if (follow && linePinned) {
       lineLatched = true;
       lineSeenAt = at;
       moveLine(indexTailOffset(virtualTotalHeight(scale.total, height), view));
       return;
+    }
+    if (follow) {
+      // 用户手势已把视口拖离尾部：本批不拉回尾，当场抬跟滚（不再等帧拍）。
+      lineLatched = false;
+      lineSeenAt = at;
+      reportAtBottom(false);
     }
     if (lineCovers() && delta !== 0) {
       lineSeenAt = at;
@@ -740,14 +874,16 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     adoptWindow();
   });
 
-  const settleLine = (block: number): void => {
+  const settleLine = (): void => {
     const scale = lineScale();
     if (!scale) return;
     const height = itemHeight();
     if (height <= 0) return;
-    const view = container?.clientHeight ?? viewportHeight();
+    const view = viewBlockSize();
+    // 偏移取实时值：帧拍带来的 block 可能已被新批次改写，旧值会把跟尾判定反过来。
+    const live = scrollerOffset();
     const viewRows = indexViewRows(view, height);
-    const first = indexFromOffset(block, height);
+    const first = indexFromOffset(live, height);
     const atTop = first <= 0;
     if (atTop !== lastAtTop) {
       lastAtTop = atTop;
@@ -756,13 +892,9 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     const atTail = indexAtTail(first, viewRows, scale.total);
     const follow = props.autoScrollToBottom?.() ?? false;
     if (follow && !atTail) {
-      if (lastAtBottom) {
-        lastAtBottom = false;
-        props.onAtBottomChange?.(false);
-      }
-    } else if (!follow && atTail && !lastAtBottom) {
-      lastAtBottom = true;
-      props.onAtBottomChange?.(true);
+      reportAtBottom(false);
+    } else if (!follow && atTail) {
+      reportAtBottom(true);
     }
     if (lineCovers()) return;
     const pageRows = props.items().length;
@@ -776,7 +908,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     props.onLine(fetchAt);
   };
 
-  const reportLine = (block: number): void => {
+  const reportLine = (): void => {
     if (lineSync) return;
     if (!lineScale()) return;
     if (lineFrame !== 0 && typeof cancelAnimationFrame === "function") {
@@ -785,7 +917,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     const emit = (): void => {
       lineFrame = 0;
       if (lineSync) return;
-      settleLine(block);
+      settleLine();
     };
     if (typeof requestAnimationFrame === "function") {
       lineFrame = requestAnimationFrame(emit);
@@ -808,8 +940,8 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
         axis={scrollerAxis()}
         state={props.state}
         extent={() => ({
-          block: extentBlock(),
-          inline: innerWidth(),
+          block: extentBlockMemo(),
+          inline: contentInline(),
         })}
         handle={(api) => {
           scrollerHandle = api;
@@ -819,11 +951,16 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
           paintPlane(block, inline);
           adoptWindow(block);
           props.onOffset?.(block, inline);
-          reportLine(block);
+          reportLine();
+        }}
+        onUserScroll={() => {
+          // 用户手势当场判定跟尾，不等帧拍：数据批不得抢在判定前把视口钉回尾。
+          noteUserScroll();
         }}
         viewRef={(el) => {
           container = el;
           props.hostRef?.(el);
+          queueMicrotask(refreshViewWidth);
         }}
       >
       <div
@@ -832,8 +969,8 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
           inner = el;
         }}
         style={{
-          height: `${frameHeight()}px`,
-          ...(innerWidth() > 0 ? { width: `${innerWidth()}px`, "min-width": "100%" } : {}),
+          height: `${frameHeightMemo()}px`,
+          ...(contentInline() > 0 ? { width: `${contentInline()}px`, "min-width": "100%" } : {}),
         }}
       >
         <Show when={frameBox() != null && reorder.session() === null}>
@@ -871,8 +1008,11 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
                 : virtualClusterStyle(origin(), itemHeight(), innerWidth())
             }
           >
-            <For each={flowWindow()}>
-              {(itemIndex) => <RowView index={() => itemIndex} />}
+            <For each={flowItems()}>
+              {(item) => {
+                const index = untrack(() => props.items().indexOf(item));
+                return <FlowRow item={item} index={index < 0 ? 0 : index} />;
+              }}
             </For>
           </div>
         </Show>

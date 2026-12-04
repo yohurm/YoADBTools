@@ -62,6 +62,11 @@ export interface YoScrollerProps {
   extent?: Accessor<ScrollerExtent | undefined>;
   /** 会话偏移。声明尺时内容平面由调用方 transform，视口 scrollTop 恒 0。 */
   onOffset?: (block: number, inline: number) => void;
+  /**
+   * 用户手势（滚轮 / 拖轨 / 翻页 / 键盘）的偏移，事件内同步回调。
+   * 跟尾 / 触底判定用它：帧拍的 onOffset 会被数据批抢先，用户的滚动就白滚了。
+   */
+  onUserScroll?: (block: number, inline: number) => void;
   /** 视口节点。钉底等只走 handle，禁止模块读原生内容高。 */
   viewRef?: (el: HTMLDivElement) => void;
   handle?: (api: YoScrollerHandle) => void;
@@ -95,6 +100,7 @@ export function YoScroller(props: YoScrollerProps): JSX.Element {
     axis,
     extent,
     onOffset: (block, inline) => props.onOffset?.(block, inline),
+    onUserScroll: (block, inline) => props.onUserScroll?.(block, inline),
   });
   const handle: YoScrollerHandle = {
     scrollTo: binder.scrollTo,

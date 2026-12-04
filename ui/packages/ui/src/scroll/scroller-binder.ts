@@ -64,6 +64,11 @@ export interface ScrollerBinderHost {
   extent?: () => ScrollerExtent | undefined;
   /** 会话偏移变化。offset 驱动由调用方写平面 transform。 */
   onOffset?: (block: number, inline: number) => void;
+  /**
+   * 用户手势（滚轮 / 拖轨 / 翻页 / 键盘）引起的偏移，在事件里同步上报。
+   * 跟尾判定不能等帧拍：等一帧，新数据批已经把视口钉回尾部，用户的滚动就被吃掉。
+   */
+  onUserScroll?: (block: number, inline: number) => void;
 }
 
 export interface ScrollerBinder {
@@ -151,6 +156,11 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
     viewInline: 0,
     contentInline: 0,
   };
+  /** 视口/声明尺变化后置脏；滚动热路径只读缓存，不再每帧强制布局。 */
+  let metricsDirty = true;
+  /** 已上报给调用方的偏移：滚轮合并到 rAF，一帧最多一次 onOffset。 */
+  let emittedBlock = Number.NaN;
+  let emittedInline = Number.NaN;
 
   const drive = (): ScrollerDrive => resolveScrollerDrive(host.extent?.());
 
@@ -196,8 +206,24 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
     const content = resolveScrollerContentBox(declared, measuredBlock, measuredInline, metrics.viewInline);
     metrics.contentBlock = content.block;
     metrics.contentInline = content.inline;
+    metricsDirty = false;
     session.setMetrics(metrics);
     return metrics;
+  };
+
+  /** 偏移只在帧拍上报一次；programmatic refresh 强制补一次，让调用方按新尺重排。 */
+  const emitOffset = (force = false): void => {
+    const off = session.offset();
+    if (!force && off.block === emittedBlock && off.inline === emittedInline) return;
+    emittedBlock = off.block;
+    emittedInline = off.inline;
+    host.onOffset?.(off.block, off.inline);
+  };
+
+  /** 用户手势后的同步上报：跟尾/触底判定走这一条，不排进 rAF。 */
+  const emitUserScroll = (): void => {
+    const off = session.offset();
+    host.onUserScroll?.(off.block, off.inline);
   };
 
   const commitPhase = (
@@ -286,12 +312,11 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
       resetInline();
       return;
     }
-    const box = refreshMetrics(el);
+    const box = metricsDirty || !(metrics.contentBlock > 0 || metrics.viewBlock > 0) ? refreshMetrics(el) : metrics;
     const prev = session.offset();
     const next = session.reclamp();
     if (next.block !== prev.block || next.inline !== prev.inline) {
       writeFlowDom();
-      host.onOffset?.(next.block, next.inline);
     } else if (scrollerDriveIsFlow(drive()) && !scrollerAxisIsBoth(host.axis())) {
       el.scrollLeft = 0;
     }
@@ -318,6 +343,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
     );
     if (!scrollerAxisIsBoth(host.axis())) {
       resetInline();
+      emitOffset();
       return;
     }
     const overflowingInline = resolveScrollerOverflow(box.viewInline, box.contentInline);
@@ -341,6 +367,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
       measuredInline,
       "inline",
     );
+    emitOffset();
   };
 
   const schedulePaint = (): void => {
@@ -375,24 +402,24 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   const applyScrollTop = (top: number, refresh = false): void => {
     const el = view;
     if (!el) return;
-    if (refresh || !(metrics.contentBlock > 0 || metrics.viewBlock > 0)) refreshMetrics(el);
+    if (refresh || metricsDirty || !(metrics.contentBlock > 0 || metrics.viewBlock > 0)) refreshMetrics(el);
     const prev = session.offset();
     const next = session.moveTo(top, prev.inline);
     const changed = next.block !== prev.block || next.inline !== prev.inline;
     if (changed) writeFlowDom();
-    if (changed || refresh) host.onOffset?.(next.block, next.inline);
+    if (refresh) emitOffset(true);
     bump();
   };
 
   const applyScrollLeft = (left: number, refresh = false): void => {
     const el = view;
     if (!el || !scrollerAxisIsBoth(host.axis())) return;
-    if (refresh || !(metrics.contentInline > 0 || metrics.viewInline > 0)) refreshMetrics(el);
+    if (refresh || metricsDirty || !(metrics.contentInline > 0 || metrics.viewInline > 0)) refreshMetrics(el);
     const prev = session.offset();
     const next = session.moveTo(prev.block, left);
     const changed = next.block !== prev.block || next.inline !== prev.inline;
     if (changed) writeFlowDom();
-    if (changed || refresh) host.onOffset?.(next.block, next.inline);
+    if (refresh) emitOffset(true);
     bump();
   };
 
@@ -438,6 +465,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
         thumbTop,
       }),
     );
+    emitUserScroll();
   };
 
   const applyLeft = (thumbLeft: number): void => {
@@ -452,6 +480,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
         thumbTop: thumbLeft,
       }),
     );
+    emitUserScroll();
   };
 
   const onWheel = (event: WheelEvent): void => {
@@ -476,6 +505,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
       if (next === off.inline) return;
       blockEvent(event);
       applyScrollLeft(next);
+      emitUserScroll();
       return;
     }
     const end = resolveScrollerScrollEnd(metrics.viewBlock, metrics.contentBlock);
@@ -494,6 +524,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
     if (next === off.block) return;
     blockEvent(event);
     applyScrollTop(next);
+    emitUserScroll();
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -503,17 +534,21 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
     blockEvent(event);
     if (action === "pageNext") {
       scrollPage(true);
+      emitUserScroll();
       return;
     }
     if (action === "pagePrev") {
       scrollPage(false);
+      emitUserScroll();
       return;
     }
     if (listEdgeIsStart(action)) {
       scrollToStart();
+      emitUserScroll();
       return;
     }
     scrollToEnd();
+    emitUserScroll();
   };
 
   const observe = (el: HTMLElement): void => {
@@ -521,6 +556,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
     if (typeof ResizeObserver === "undefined") return;
     ro = new ResizeObserver(() => {
       if (host.traveling()) return;
+      metricsDirty = true;
       paint();
       const box = metrics;
       const block = resolveScrollerOverflow(box.viewBlock, box.contentBlock);
@@ -573,6 +609,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
         next,
       }),
     );
+    emitUserScroll();
   };
 
   const onLanePointerDown = (event: PointerEvent): void => {
@@ -690,6 +727,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
         next,
       }),
     );
+    emitUserScroll();
   };
 
   const onInlineLanePointerDown = (event: PointerEvent): void => {
@@ -797,13 +835,8 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   const onNativeScroll = (): void => {
     const el = view;
     if (!el || !scrollerDriveIsFlow(drive())) return;
-    const prev = session.offset();
-    const next = session.moveTo(el.scrollTop, scrollerAxisIsBoth(host.axis()) ? el.scrollLeft : 0);
-    if (next.block === prev.block && next.inline === prev.inline) {
-      bump();
-      return;
-    }
-    host.onOffset?.(next.block, next.inline);
+    session.moveTo(el.scrollTop, scrollerAxisIsBoth(host.axis()) ? el.scrollLeft : 0);
+    emitUserScroll();
     bump();
   };
 
@@ -832,14 +865,13 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   const attachView = (el: HTMLDivElement): void => {
     detachView();
     view = el;
+    metricsDirty = true;
     if (scrollerDriveIsFlow(drive())) stopScroll = listen(el, "scroll", onNativeScroll, { passive: true });
     else stopScroll = () => {};
     stopWheel = listen(el, "wheel", onWheel, { passive: false });
     stopKey = listen(el, "keydown", onKeyDown);
     observe(el);
     paint();
-    const off = session.offset();
-    host.onOffset?.(off.block, off.inline);
     if (scrollerBarIsAuto(host.barState())) scheduleHide();
   };
 
@@ -852,6 +884,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   };
 
   const sync = (): void => {
+    metricsDirty = true;
     if (view) observe(view);
     paint();
     if (scrollerBarIsAuto(host.barState())) scheduleHide();

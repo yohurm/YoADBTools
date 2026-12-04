@@ -16,7 +16,7 @@
 
 .yohu-virtual-list[data-tone="document"]:not([role="listbox"]):not([data-reordering]) {
   user-select: text;
-  cursor: text;
+  /* 文本光标只落在行上；宿主若写 cursor:text，滚条槽会继承成 I 字光标。 */
 }
 
 .yohu-virtual-list[role="listbox"]:not([data-reordering]) {

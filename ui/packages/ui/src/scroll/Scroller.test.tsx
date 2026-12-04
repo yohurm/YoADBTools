@@ -46,6 +46,8 @@ describe("YoScroller", () => {
     expect(css).toContain("width: var(--yohu-space-xs)");
     expect(css).toContain("width: var(--yohu-space-sm)");
     expect(css).toContain("background-color: var(--yohu-fg-3)");
+    expect(css).toContain('[data-bar="on"]');
+    expect(css).toContain("background-color: var(--yohu-fg-2)");
     expect(css).toContain(".yohu-scroller__view {");
     expect(css).toContain("overflow-x: clip");
     expect(css).toContain("overflow-y: hidden");
@@ -63,6 +65,7 @@ describe("YoScroller", () => {
     expect(css).not.toMatch(/overflow-y\s*:\s*auto/);
     expect(css).not.toContain("scrollbar-width");
     expect(css).toContain("touch-action: none");
+    expect(css).toContain("cursor: default");
     expect(css).toContain('[data-scroll="out"]');
     expect(css).not.toContain("yohu-dialog");
     const src = load("src/scroll/Scroller.tsx");
@@ -112,6 +115,12 @@ describe("YoScroller", () => {
     expect(binder).toContain("writeFlowDom");
     expect(binder).toContain("resolveScrollerDrive");
     expect(binder).toContain("host.onOffset");
+    expect(binder).toContain("emitOffset");
+    expect(binder).toContain("emitUserScroll");
+    expect(binder).toContain("onUserScroll");
+    expect(binder).toContain("metricsDirty");
+    // 滚轮热路径只在帧拍上报一次；除 emitOffset 外不得再直接喊调用方。
+    expect(binder.split("host.onOffset?.(off.block, off.inline)").length - 1).toBe(1);
     expect(binder).toContain("el.scrollTop = off.block");
     expect(binder).toContain("resolveScrollerContentBox");
     expect(binder).toContain("schedulePaint");
@@ -172,6 +181,29 @@ describe("YoScroller", () => {
     handle?.scrollTo(80);
     expect(handle?.offset()).toBe(80);
     expect(view.scrollTop).toBe(0);
+  });
+
+  it("用户手势同步上报 onUserScroll；程序化 scrollTo 不上报", () => {
+    let handle: YoScrollerHandle | undefined;
+    const user: number[] = [];
+    const { container } = render(() => (
+      <YoScroller
+        extent={() => ({ block: 400 })}
+        handle={(api) => {
+          handle = api;
+        }}
+        onUserScroll={(block) => user.push(block)}
+      >
+        <p>名单</p>
+      </YoScroller>
+    ));
+    const view = container.querySelector(".yohu-scroller__view") as HTMLDivElement;
+    Object.defineProperty(view, "clientHeight", { value: 100, configurable: true });
+    handle?.sync();
+    handle?.scrollTo(80);
+    expect(user).toEqual([]);
+    view.dispatchEvent(new WheelEvent("wheel", { deltaY: -60, bubbles: true, cancelable: true }));
+    expect(user).toEqual([20]);
   });
 
   it("视口监听经 listen 成对摘掉", () => {

@@ -16,6 +16,8 @@
   align-items: stretch;
   min-width: 0;
   min-height: 0;
+  /* 滚条不是文本：隔断宿主的 text 光标继承。 */
+  cursor: default;
   /* 默认吃剩余。hug 槽把 flex 收成跟内容；有帽时再限块向。 */
   flex: var(--yohu-scroll-flex, 1 1 auto);
   max-height: var(--yohu-scroll-max-block, none);
@@ -80,6 +82,7 @@
 
 .yohu-scroller__lane[data-lane="on"] {
   pointer-events: auto;
+  cursor: default;
 }
 
 .yohu-scroller[data-scroll="out"] > .yohu-scroller__lane,
@@ -92,6 +95,7 @@
   border-radius: var(--yohu-radius-xs);
   background-color: var(--yohu-fg-3);
   touch-action: none;
+  cursor: default;
   opacity: 0;
   transition:
     background-color var(--yohu-motion-effects-fast),
@@ -141,4 +145,21 @@
 
 .yohu-scroller__thumb[data-pressed] {
   background-color: var(--yohu-fg);
+}
+
+/*
+ * BarState.On（日志清单等常显）：不用等 hover，滑块直接 8vp + fg-2。
+ * 深色主题下 4vp/40% 几乎看不见，常显条必须清晰可辨。
+ */
+.yohu-scroller[data-bar="on"] .yohu-scroller__thumb {
+  opacity: 1;
+  background-color: var(--yohu-fg-2);
+}
+
+.yohu-scroller[data-bar="on"] .yohu-scroller__lane[data-orient="block"] .yohu-scroller__thumb {
+  width: var(--yohu-space-sm);
+}
+
+.yohu-scroller[data-bar="on"] .yohu-scroller__lane[data-orient="inline"] .yohu-scroller__thumb {
+  height: var(--yohu-space-sm);
 }

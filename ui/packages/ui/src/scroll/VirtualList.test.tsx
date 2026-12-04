@@ -128,6 +128,22 @@ describe("YoVirtualList", () => {
     expect(container.querySelector(".yohu-virtual-list")?.getAttribute("data-tone")).toBe("list");
   });
 
+  it("contentWidth 声明后开 both 轴，inner / flow 行拿显式宽（clip 横滑）", () => {
+    const { container } = render(() => (
+      <YoVirtualList
+        items={() => makeItems(8)}
+        itemHeight={22}
+        contentWidth={() => 640}
+        renderRow={TestRow}
+      />
+    ));
+    expect(container.querySelector(".yohu-scroller")?.getAttribute("data-axis")).toBe("both");
+    expect(innerEl(container).style.width).toBe("640px");
+    // flow 行不再每批写 px 宽：行宽交给视图（日志 clip 用 max-content + min-width:100%）。
+    const row = container.querySelector(".yohu-virtual-list__row") as HTMLElement;
+    expect(row.style.width).toBe("");
+  });
+
   it("自持 YoScroller：产品条在清单内，宿主不是滚口", () => {
     const { container } = render(() => (
       <YoVirtualList items={() => makeItems(8)} itemHeight={22} renderRow={TestRow} />
@@ -155,6 +171,8 @@ describe("YoVirtualList", () => {
     expect(src).toContain("extent=");
     expect(src).toContain("virtualPoolBindIndex");
     expect(src).toContain("virtualFlowWindow");
+    expect(src).toContain("flowItems");
+    expect(src).toContain("FlowRow");
     expect(src).toContain("adoptWindow");
     expect(src).toContain("paintPlane");
     expect(src).toContain("scrollerPlaneTransform");
@@ -169,7 +187,8 @@ describe("YoVirtualList", () => {
     expect(src).toContain('axis={scrollerAxis()}');
     expect(src).toContain("state={props.state}");
     expect(src).toContain("innerWidth()");
-    expect(src).toContain("queueMicrotask(() => api.sync())");
+    expect(src).toContain("refreshViewWidth");
+    expect(src).toContain("api.sync()");
     expect(src).toContain("preventScroll: true");
     expect(src).not.toContain("scrollIntoView");
   });
@@ -194,7 +213,10 @@ describe("YoVirtualList", () => {
     expect(css).toContain("transform-origin: 0 0");
     expect(css).not.toContain("yohu-virtual-list__gap");
     expect(css).toMatch(
-      /\[data-tone="document"\]:not\(\[role="listbox"\]\):not\(\[data-reordering\]\) \{\s*user-select: text;\s*cursor: text;\s*\}/,
+      /\[data-tone="document"\]:not\(\[role="listbox"\]\):not\(\[data-reordering\]\) \{\s*user-select: text;/,
+    );
+    expect(css).not.toMatch(
+      /\[data-tone="document"\]:not\(\[role="listbox"\]\):not\(\[data-reordering\]\) \{\s*user-select: text;\s*cursor: text;/,
     );
     expect(css).toMatch(
       /\[data-tone="document"\]:not\(\[role="listbox"\]\):not\(\[data-reordering\]\) \.yohu-virtual-list__row \{\s*user-select: text;\s*cursor: text;\s*\}/,
@@ -410,6 +432,74 @@ describe("YoVirtualList", () => {
 
     api.current?.scrollTo(2000);
     expect(onAtBottom).toHaveBeenCalledWith(true);
+  });
+
+  it("跟尾中用户上滑：新批次不得把视口拽回尾（跟尾闸门）", async () => {
+    const onAtBottom = vi.fn();
+    const [items, setItems] = createSignal(makeItems(100));
+    const api = captureHandle();
+    const { container } = render(() => (
+      <YoVirtualList
+        items={items}
+        itemHeight={20}
+        autoScrollToBottom={() => true}
+        lineScale={() => ({ total: items().length, at: 0 })}
+        onAtBottomChange={onAtBottom}
+        handle={api.bind}
+        renderRow={TestRow}
+      />
+    ));
+    const list = scroller(container);
+    Object.defineProperty(list, "clientHeight", { value: 200, configurable: true });
+    // 新批次到达：跟尾钉在轨道末端。
+    setItems(makeItems(101));
+    await Promise.resolve();
+    const tail = 101 * 20 - 200;
+    expect(api.current?.offset()).toBe(tail);
+
+    // 用户滚轮上滑：同步抬跟尾，不等帧拍。
+    fireEvent.wheel(list, { deltaY: -120 });
+    expect(onAtBottom).toHaveBeenCalledWith(false);
+    const up = api.current?.offset() ?? 0;
+    expect(up).toBeLessThan(tail);
+
+    // 后续批次只许长文档，不许把视口拉回尾。
+    setItems(makeItems(140));
+    await Promise.resolve();
+    expect(api.current?.offset()).toBe(up);
+  });
+
+  it("上滑冻结后滚回底部：重新接管跟尾，下一批继续钉尾", async () => {
+    const [items, setItems] = createSignal(makeItems(100));
+    const [follow, setFollow] = createSignal(true);
+    const api = captureHandle();
+    const { container } = render(() => (
+      <YoVirtualList
+        items={items}
+        itemHeight={20}
+        autoScrollToBottom={follow}
+        lineScale={() => ({ total: items().length, at: 0 })}
+        onAtBottomChange={(atBottom) => setFollow(atBottom)}
+        handle={api.bind}
+        renderRow={TestRow}
+      />
+    ));
+    const list = scroller(container);
+    Object.defineProperty(list, "clientHeight", { value: 200, configurable: true });
+    setItems(makeItems(101));
+    await Promise.resolve();
+    const tail = 101 * 20 - 200;
+    expect(api.current?.offset()).toBe(tail);
+
+    fireEvent.wheel(list, { deltaY: -200 });
+    expect(follow()).toBe(false);
+
+    // 滚回底部：回调把跟滚重新置 true，下一批必须继续钉尾。
+    fireEvent.wheel(list, { deltaY: 400 });
+    expect(follow()).toBe(true);
+    setItems(makeItems(140));
+    await Promise.resolve();
+    expect(api.current?.offset()).toBe(140 * 20 - 200);
   });
 
   it("未开启选择模式时无 listbox 语义、行不参与焦点序列", () => {

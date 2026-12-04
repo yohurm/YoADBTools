@@ -12,6 +12,8 @@ export interface YoColRowProps {
   resizing?: boolean;
   class?: string;
   style?: JSX.CSSProperties;
+  /** 供调用方直写行内变量（表头横滑），不改布局。 */
+  elementRef?: (el: HTMLDivElement) => void;
   children: JSX.Element;
 }
 
@@ -24,6 +26,7 @@ export function YoColRow(props: YoColRowProps): JSX.Element {
       class={`yohu-col-row${props.class ? ` ${props.class}` : ""}`}
       data-resizing={presenceAttr(props.resizing)}
       role="row"
+      ref={(el) => props.elementRef?.(el)}
       style={{
         ...(props.template ? { "grid-template-columns": props.template } : {}),
         ...props.style,
