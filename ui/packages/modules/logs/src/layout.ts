@@ -3,6 +3,7 @@
  * Format 尺只在 editor/format。禁止再写第二把尺，禁止转口表头规格。
  */
 
+import { logLineWraps, type LogLineLayout } from "@yohu/api";
 import { densityScale, getDensity } from "@yohu/ui";
 
 import { logChUnit } from "./editor/format";
@@ -42,5 +43,28 @@ export function measureChPx(host: HTMLElement): number {
 export function measureRowContentWidth(host: HTMLElement): number {
   const row = host.querySelector<HTMLElement>(".yohu-logs__row");
   return row ? row.clientWidth : host.clientWidth;
+}
+
+/**
+ * clip 内容宽（px）：Soft-Wrap 关时行不折行，abspos / flow 行都不撑 scrollWidth，
+ * YoVirtualList 必须显式给 inner 宽才出底轨横滑（LogCat 原生：超宽行左右滑）。
+ * 最长可视行（等宽显示列，含 CJK 双宽）+ 1 列余量；wrap 折行吃视口，不横滑；
+ * chPx 未测到（0）或无行时也先不声明。
+ */
+export function logClipContentWidth(
+  layout: LogLineLayout,
+  maxColumns: number,
+  chPx: number,
+): number {
+  if (logLineWraps(layout)) {
+    return 0;
+  }
+  if (!(chPx > 0)) {
+    return 0;
+  }
+  if (!(maxColumns > 0)) {
+    return 0;
+  }
+  return Math.ceil((maxColumns + 1) * chPx);
 }
 

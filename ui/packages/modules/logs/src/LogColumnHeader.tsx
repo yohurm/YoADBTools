@@ -68,17 +68,15 @@ function LogHeaderCell(props: {
 export function LogColumnHeader(props: {
   options: FormatOptions;
   chPx: number;
-  shift: number;
+  /** 表头行节点：横滑只在这个节点上写 CSS 变量，变量不落到整棵日志树。 */
+  rowRef?: (el: HTMLDivElement) => void;
   onResize: (key: LogMetaColKey, chars: number, phase: ResizePhase) => void;
   onFit: (key: LogMetaColKey) => void;
 }): JSX.Element {
   const cols = () => headerColumns(props.options);
   return (
     <YoColHead class="yohu-logs__head">
-      <YoColRow
-        class="yohu-logs__cols"
-        style={{ transform: props.shift ? `translateX(-${props.shift}px)` : undefined }}
-      >
+      <YoColRow class="yohu-logs__cols" elementRef={props.rowRef}>
         <For each={cols()}>
           {(col) => (
             <LogHeaderCell

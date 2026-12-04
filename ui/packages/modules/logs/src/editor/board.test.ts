@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LogLine } from "@yohu/api";
 
-import { LineBoard, documentLines, documentMaxChars, wrapMessage } from "./board";
+import { displayColumns, LineBoard, documentLines, documentMaxChars, wrapMessage } from "./board";
 import { LogDocument } from "./document";
 import { DEFAULT_LOG_DISPLAY_COLUMNS, defaultFormatOptions, headerWidth } from "./format-columns";
 
@@ -45,6 +45,16 @@ describe("documentLines / clip", () => {
     expect(visuals[1]?.text.startsWith(" ".repeat(headerWidth(clipOpts)))).toBe(true);
     expect(visuals[1]?.text.trimStart()).toBe("line2");
     expect(message.text.slice(visuals[1]!.docFrom)).toBe(visuals[1]?.text);
+  });
+});
+
+describe("displayColumns（等宽网格，CJK 双宽）", () => {
+  it("ASCII 1 列、CJK / 全角 / emoji 2 列、组合符 0 列", () => {
+    expect(displayColumns("abc")).toBe(3);
+    expect(displayColumns("日志")).toBe(4);
+    expect(displayColumns("Ａ")).toBe(2);
+    expect(displayColumns("😀")).toBe(2);
+    expect(displayColumns("e\u0301")).toBe(1);
   });
 });
 
@@ -115,6 +125,16 @@ describe("LineBoard", () => {
     const first = board.project(doc.messages, 8, "clip");
     expect(first).toHaveLength(2);
     expect(first[1]?.text.trimStart()).toBe("two");
+  });
+
+  it("clip 的 maxColumns 按显示列累计，CJK 文案不被低估", () => {
+    const doc = new LogDocument();
+    doc.setOptions(clipOpts);
+    doc.reload([{ line: line({ seq: 1, msg: "日志日志日志" }) }]);
+    const board = new LineBoard();
+    board.project(doc.messages, 8, "clip");
+    expect(board.maxColumns()).toBe(displayColumns(doc.messages[0]!.text));
+    expect(board.maxColumns()).toBeGreaterThan(doc.messages[0]!.text.length);
   });
 
   it("wash 行盒写在 range.box=line 上，不是第二层 ch 带", () => {

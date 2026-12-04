@@ -8,7 +8,7 @@ import {
   formatColumns,
 } from "./editor/format";
 import { ALL_LOG_DISPLAY_COLUMNS, defaultFormatOptions, headerWidth } from "./editor/format-columns";
-import { dataRowHeight } from "./layout";
+import { dataRowHeight, logClipContentWidth } from "./layout";
 import { logsChromeActions } from "./logs-chrome-actions";
 
 function loadSrc(name: string): string {
@@ -222,6 +222,9 @@ describe("日志显示列", () => {
     expect(view).not.toContain("formatHeader");
     expect(view).not.toContain("yohu-logs__head-line");
     expect(view).toContain("onInlineScroll");
+    expect(view).toContain("--yohu-log-head-shift");
+    expect(view).not.toContain("headShift: left");
+    expect(logsCss).toContain("--yohu-log-head-shift");
     const header = load("LogColumnHeader.tsx");
     expect(header).toContain("YoColHeader");
     expect(header).toContain("YoColRow");
@@ -336,7 +339,7 @@ describe("日志显示列", () => {
     expect(view).not.toContain('log_line_layout !== "wrap"');
     expect(editorBoard).toContain("logLineWraps");
     expect(editorBoard).not.toContain('layout === "wrap"');
-    expect(editorView).toContain("logLineWraps");
+    expect(editorView).toContain("logClipContentWidth");
     expect(editorView).not.toContain('!== "clip"');
     expect(formatter).not.toContain("log-line-layout");
     expect(documentSrc).not.toContain("log-line-layout");
@@ -469,6 +472,25 @@ describe("标签针比较只写一处", () => {
     const needle = "equalsAsciiIgnoreCase(" + "item, tag)";
     expect(src.split(needle).length - 1).toBe(1);
     expect(src).toContain("sameTagNeedle(");
+  });
+});
+
+describe("clip 内容宽（Soft-Wrap 关才横滑）", () => {
+  it("clip 按最长行 + 1 列折 px，给 VirtualList 声明 inner 宽", () => {
+    expect(logClipContentWidth("clip", 120, 8)).toBe(968);
+  });
+
+  it("wrap 吃视口软折，不声明横滑宽", () => {
+    expect(logClipContentWidth("wrap", 500, 8)).toBe(0);
+  });
+
+  it("chPx 未测到（0）时不猜宽度", () => {
+    expect(logClipContentWidth("clip", 120, 0)).toBe(0);
+  });
+
+  it("无行（maxChars 0 / 负）不声明横滑宽", () => {
+    expect(logClipContentWidth("clip", 0, 8)).toBe(0);
+    expect(logClipContentWidth("clip", -5, 10)).toBe(0);
   });
 });
 

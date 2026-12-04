@@ -63,6 +63,12 @@
   line-height: var(--yohu-font-leading-data);
 }
 
+/* 表头横滑：像素偏移只写表头行自己的变量，滚动帧不经过 Solid / store。 */
+.yohu-logs__head .yohu-logs__cols {
+  --yohu-log-head-shift: 0px;
+  transform: translateX(calc(-1 * var(--yohu-log-head-shift)));
+}
+
 .yohu-logs__head {
   border-bottom: var(--yohu-stroke-hairline) solid var(--yohu-border);
   color: var(--yohu-fg-2);
@@ -131,6 +137,8 @@
   user-select: text;
   cursor: text;
   border-left-color: transparent;
+  /* 虚拟行各自成隔离盒：样式/布局失效不跨行扩散。 */
+  contain: layout style;
 }
 
 /* clip：行宽跟文档自然宽。hang 已在文档空格里。 */

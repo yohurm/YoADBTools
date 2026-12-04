@@ -30,6 +30,8 @@ describe("View 不回调 Formatter", () => {
     expect(src).not.toContain("docSelBandStyle");
     expect(src).not.toContain("visualLineBoxes");
     expect(src).toContain("contentWidth");
+    expect(src).toContain("rowSig");
+    expect(src).toContain("on(rowSig");
     expect(src).toContain('state="on"');
     expect(src).toContain("LogLineLayout");
     expect(src).not.toContain("log_line_layout");

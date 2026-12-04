@@ -158,6 +158,15 @@ export function LogAnalyzerView(props: DeviceSession) {
   const [renameText, setRenameText] = createSignal("");
   const [pick, setPick] = createSignal<LogCopyScope>(LOG_COPY_NONE);
   const [listEl, setListEl] = createSignal<HTMLDivElement | null>(null);
+  /** 表头横滑只写表头行 CSS 变量；按列表根现查表头，避免 keyed 重建后持旧节点。 */
+  let listRootEl: HTMLDivElement | undefined;
+  let headShiftValue = Number.NaN;
+  const setHeadShift = (left: number): void => {
+    if (left === headShiftValue) return;
+    headShiftValue = left;
+    const head = listRootEl?.querySelector<HTMLElement>(".yohu-logs__head .yohu-logs__cols");
+    head?.style.setProperty("--yohu-log-head-shift", `${left}px`);
+  };
   // 列宽与表头横滑是会话级 store 字段（单源 LogSessionState.colChars / headShift）：
   // 随会话 id 建/销、切 Tab 各自恢复；关闭会话随会话删除，组件不再持 map、不再手工修剪。
   const [draftColChars, setDraftColChars] = createSignal<Partial<Record<LogMetaColKey, number>>>({});
@@ -193,6 +202,7 @@ export function LogAnalyzerView(props: DeviceSession) {
   createEffect(() => {
     logStore.state.activeSessionId;
     setDraftColChars({});
+    headShiftValue = Number.NaN;
   });
   createEffect(() => {
     const id = logStore.state.activeSessionId;
@@ -515,7 +525,7 @@ export function LogAnalyzerView(props: DeviceSession) {
                 }}
               />
 
-              <div class="yohu-logs__list">
+              <div class="yohu-logs__list" ref={(el) => { listRootEl = el; }}>
                 <YoColFrame
                   cellPad="none"
                   tone="document"
@@ -524,7 +534,6 @@ export function LogAnalyzerView(props: DeviceSession) {
                   <LogColumnHeader
                     options={headerOpts()}
                     chPx={chPx()}
-                    shift={headShiftOf(session.id)}
                     onResize={(key, chars, resizePhase) => {
                       if (resizePhase === "end") {
                         setDraftColChars((draft) => {
@@ -561,7 +570,7 @@ export function LogAnalyzerView(props: DeviceSession) {
                     rowChars={rowChars}
                     chPx={chPx}
                     itemHeight={dataRowHeight()}
-                    onInlineScroll={(left) => writeColumns(session.id, { headShift: left })}
+                    onInlineScroll={setHeadShift}
                     keyword={() => live().keyword}
                     // 有效跟滚单源在 store（`effectiveFollowing` 已含暂停维度）：
                     // 这里把合成值当 `following` 传，`paused` 恒 false，

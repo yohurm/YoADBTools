@@ -15,6 +15,8 @@ export type VisualLine = {
   wrapIndex: number;
   docFrom: number;
   text: string;
+  /** 等宽显示列（CJK / 全角 / emoji 记 2，组合符记 0）。clip 横滑宽按它算。 */
+  columns: number;
   ranges: FormatRange[];
   bar: ContentBar;
   barInk?: string;
@@ -50,6 +52,7 @@ function lineOf(
     wrapIndex,
     docFrom,
     text,
+    columns: displayColumns(text),
     ranges: sliceRanges(message.ranges, docFrom, docFrom + text.length),
     bar: message.bar,
     barInk: message.barInk,
@@ -116,6 +119,64 @@ export function documentMaxChars(lines: readonly VisualLine[]): number {
   return max;
 }
 
+/* 等宽终端列：East Asian Wide/Fullwidth 与 emoji 占 2 格；组合符 / 零宽不占格。
+ * 与 LogCat 的等宽网格一致，clip 横滑宽按显示列算，不按 UTF-16 码元数。 */
+function isZeroWidthCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f) ||
+    cp === 0x200b ||
+    cp === 0x200c ||
+    cp === 0x200d ||
+    cp === 0x2060
+  );
+}
+
+function isWideCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0x303e) ||
+    (cp >= 0x3041 && cp <= 0x33ff) ||
+    (cp >= 0x3400 && cp <= 0x4dbf) ||
+    (cp >= 0x4e00 && cp <= 0x9fff) ||
+    (cp >= 0xa000 && cp <= 0xa4cf) ||
+    (cp >= 0xa960 && cp <= 0xa97f) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f000 && cp <= 0x1faff) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  );
+}
+
+/** 等宽列数。代理对按一个码点算；CJK / 全角 / emoji 记 2，组合符记 0。 */
+export function displayColumns(text: string): number {
+  let columns = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (isZeroWidthCodePoint(cp)) {
+      continue;
+    }
+    columns += isWideCodePoint(cp) ? 2 : 1;
+  }
+  return columns;
+}
+
+export function documentMaxColumns(lines: readonly VisualLine[]): number {
+  let max = 0;
+  for (const line of lines) {
+    max = Math.max(max, line.columns);
+  }
+  return max;
+}
+
 function maxCharsOf(lines: readonly VisualLine[]): number {
   return documentMaxChars(lines);
 }
@@ -135,10 +196,16 @@ export class LineBoard {
   private layout: LogLineLayout = "clip";
   private items: VisualLine[] = EMPTY_VISUAL;
   private maxCharsValue = 0;
+  private maxColumnsValue = 0;
 
   /** 文档最长可视行宽（运行最大值，增删增量维护，不每次扫全表）。 */
   maxChars(): number {
     return this.maxCharsValue;
+  }
+
+  /** 文档最长显示列（等宽网格，含 CJK 双宽；clip 横滑宽按它算）。 */
+  maxColumns(): number {
+    return this.maxColumnsValue;
   }
 
   project(messages: readonly DocMessage[], rowChars: number, layout: LogLineLayout): VisualLine[] {
@@ -158,6 +225,7 @@ export class LineBoard {
       this.messages = messages;
       this.items = EMPTY_VISUAL;
       this.maxCharsValue = 0;
+      this.maxColumnsValue = 0;
       return this.items;
     }
     const prev = this.messages;
@@ -174,23 +242,26 @@ export class LineBoard {
         const removedLines = evicted > 0 ? this.items.slice(0, removeCount) : EMPTY_VISUAL;
         const keptItems = evicted > 0 ? this.items.slice(removeCount) : this.items;
         const oldMax = this.maxCharsValue;
+        const oldMaxColumns = this.maxColumnsValue;
         if (keep === messages.length) {
           this.items = keptItems;
           this.messages = messages;
-          this.refreshMaxAfterDrop(removedLines, oldMax);
+          this.refreshMaxAfterDrop(removedLines, oldMax, oldMaxColumns);
           return this.items;
         }
         const tail = messages.slice(keep).flatMap((row) => projectMessage(row, this.rowChars, this.layout));
         this.items = evicted > 0 ? keptItems.concat(tail) : extendStored(this.items, EMPTY_VISUAL, tail);
         this.messages = messages;
-        this.refreshMaxAfterDrop(removedLines, oldMax);
+        this.refreshMaxAfterDrop(removedLines, oldMax, oldMaxColumns);
         this.maxCharsValue = Math.max(this.maxCharsValue, maxCharsOf(tail));
+        this.maxColumnsValue = Math.max(this.maxColumnsValue, documentMaxColumns(tail));
         return this.items;
       }
     }
     this.items = messages.flatMap((row) => projectMessage(row, this.rowChars, this.layout));
     this.messages = messages;
     this.maxCharsValue = maxCharsOf(this.items);
+    this.maxColumnsValue = documentMaxColumns(this.items);
     return this.items;
   }
 
@@ -207,14 +278,20 @@ export class LineBoard {
   }
 
   /** 头部淘汰后更新最长行：只有丢掉的行曾达到旧最大值时才重算。 */
-  private refreshMaxAfterDrop(removedLines: readonly VisualLine[], oldMax: number): void {
+  private refreshMaxAfterDrop(
+    removedLines: readonly VisualLine[],
+    oldMax: number,
+    oldMaxColumns: number,
+  ): void {
     if (removedLines.length === 0) {
       return;
     }
-    if (maxCharsOf(removedLines) < oldMax) {
-      return;
+    if (maxCharsOf(removedLines) >= oldMax) {
+      this.maxCharsValue = maxCharsOf(this.items);
     }
-    this.maxCharsValue = maxCharsOf(this.items);
+    if (documentMaxColumns(removedLines) >= oldMaxColumns) {
+      this.maxColumnsValue = documentMaxColumns(this.items);
+    }
   }
 }
 

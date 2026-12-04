@@ -11,6 +11,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   onMount,
   useContext,
@@ -18,10 +19,11 @@ import {
   type JSX,
 } from "solid-js";
 
-import { logLineWraps, type LogLine, type LogLineLayout } from "@yohu/api";
+import { type LogLine, type LogLineLayout } from "@yohu/api";
 import { YoVirtualList } from "@yohu/ui";
 
 import { keywordRangesInWindows } from "../highlight";
+import { logClipContentWidth } from "../layout";
 import { LineBoard, visualRowKey, type VisualLine } from "./board";
 import { EMPTY_MESSAGES, LogDocument, type FormatOptions } from "./document";
 import type { ViewRow } from "../stack";
@@ -42,58 +44,68 @@ const ViewBind = createContext<{
 
 function VisualRow(props: { item: VisualLine; index: number }) {
   const bind = useContext(ViewBind)!;
-  const item = (): VisualLine => props.item;
-  let textEl: HTMLSpanElement | undefined;
-  createEffect(() => {
-    const line = item();
-    const keyword = bind.keyword();
-    const el = textEl;
-    if (!el) {
-      return;
-    }
-    if (el.childNodes.length !== 1 || el.firstChild?.nodeType !== Node.TEXT_NODE) {
-      el.textContent = line.text;
-    } else if ((el.firstChild as Text).data !== line.text) {
-      (el.firstChild as Text).data = line.text;
-    }
-    const node = el.firstChild;
-    if (!node || node.nodeType !== Node.TEXT_NODE) {
-      return;
-    }
-    const markup = markupRunsFromRanges(line.ranges);
-    const runs = [
-      ...nameMarkupRuns(markup),
-      ...keywordRangesInWindows(line.text, line.ranges, keyword).map((hit) => ({
-        from: hit.from,
-        to: hit.to,
-        name: MARKUP_MARK_NAME,
-      })),
-    ];
-    const wash = markupWashCells(markup);
-    const stopInk = bindMarkupRuns(node as Text, runs);
-    const stopWash = bindWashPaint(el, wash);
-    onCleanup(() => {
-      stopInk();
-      stopWash();
-    });
+  // 行在 flow 里按条目身份存活；同一 seq 的批次复用不得唤醒整窗着色。
+  const seq = createMemo(() => props.item.seq);
+  const docFrom = createMemo(() => props.item.docFrom);
+  const bar = createMemo(() => props.item.bar);
+  const barInk = createMemo(() => props.item.barInk);
+  const signal = createMemo(() => props.item.signal);
+  const collapsed = createMemo(() => props.item.collapsedAfter);
+  const rowSig = createMemo(() => {
+    const line = props.item;
+    return [line.seq, line.wrapIndex, line.text, line.bar, line.barInk ?? "", line.signal ?? "", line.collapsedAfter ?? 0, bind.keyword()].join("\u0001");
   });
+  let textEl: HTMLSpanElement | undefined;
+  createEffect(
+    on(rowSig, () => {
+      const line = props.item;
+      const keyword = bind.keyword();
+      const el = textEl;
+      if (!el) {
+        return;
+      }
+      if (el.childNodes.length !== 1 || el.firstChild?.nodeType !== Node.TEXT_NODE) {
+        el.textContent = line.text;
+      } else if ((el.firstChild as Text).data !== line.text) {
+        (el.firstChild as Text).data = line.text;
+      }
+      const node = el.firstChild;
+      if (!node || node.nodeType !== Node.TEXT_NODE) {
+        return;
+      }
+      const markup = markupRunsFromRanges(line.ranges);
+      const runs = [
+        ...nameMarkupRuns(markup),
+        ...keywordRangesInWindows(line.text, line.ranges, keyword).map((hit) => ({
+          from: hit.from,
+          to: hit.to,
+          name: MARKUP_MARK_NAME,
+        })),
+      ];
+      const wash = markupWashCells(markup);
+      const stopInk = bindMarkupRuns(node as Text, runs);
+      const stopWash = bindWashPaint(el, wash);
+      onCleanup(() => {
+        stopInk();
+        stopWash();
+      });
+    }),
+  );
   return (
     <div
       class="yohu-logs__cols yohu-logs__row"
-      data-seq={String(item().seq)}
-      data-doc-from={String(item().docFrom)}
-      data-bar={item().bar}
-      style={
-        (item().barInk ? { "--yohu-log-ink": item().barInk } : {}) as JSX.CSSProperties
-      }
+      data-seq={String(seq())}
+      data-doc-from={String(docFrom())}
+      data-bar={bar()}
+      style={(barInk() ? { "--yohu-log-ink": barInk() } : {}) as JSX.CSSProperties}
       classList={{
-        "yohu-logs__row--signal": item().signal !== undefined,
+        "yohu-logs__row--signal": signal() !== undefined,
       }}
     >
       <span class="yohu-logs__text" ref={(el) => { textEl = el; }} />
-      <Show when={item().collapsedAfter}>
+      <Show when={collapsed()}>
         <span class="yohu-logs__row-fold" data-log-chrome>
-          …{item().collapsedAfter} 帧折叠
+          …{collapsed()} 帧折叠
         </span>
       </Show>
     </div>
@@ -159,20 +171,18 @@ export function EditorView(props: {
     );
   });
 
+  /** 关键字是行级着色依赖：先收成字符串 memo，日志批更新不得把每行 effect 全唤醒。 */
+  const keyword = createMemo(() => props.keyword());
+
   const contentWidth = createMemo(() => {
-    if (!logLineWraps(props.layout())) {
-      return 0;
-    }
-    const px = props.chPx();
-    if (!(px > 0)) {
-      return 0;
-    }
-    return Math.ceil((board.maxChars() + 1) * px);
+    // 先读 items：确保 board 已投影（maxChars 是最新值），同时订阅 rev 让新增长行重算。
+    void items();
+    return logClipContentWidth(props.layout(), board.maxColumns(), props.chPx());
   });
 
   return (
     <ViewBind.Provider
-      value={{ keyword: props.keyword }}
+      value={{ keyword }}
     >
       <div class="yohu-logs__view" data-layout={props.layout()} ref={(el) => { viewEl = el; }}>
         <YoVirtualList<VisualLine>
