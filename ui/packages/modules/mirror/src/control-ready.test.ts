@@ -163,7 +163,7 @@ describe("视图里的全屏", () => {
     expect(times(view, "mirrorStore.state." + "fullscreen")).toBe(1);
     expect(times(view, "function fullscreenOn")).toBe(1);
     expect(times(view, "export function fullscreenOn")).toBe(0);
-    expect(times(view, "fullscreenOn()")).toBe(6);
+    expect(times(view, "fullscreenOn()")).toBe(7);
   });
 });
 
@@ -204,10 +204,12 @@ describe("视图里的长边", () => {
 describe("不能操作", () => {
   it("指针和设备键都问不能操作，夜览禁用不并", () => {
     const view = sourceOf("MirrorView.tsx");
+    // 门控定义只有一处（`!canControl()` 只在 controlLocked 体内出现一次）。
     expect(times(view, "!can" + "Control()")).toBe(1);
     expect(times(view, "function controlLocked")).toBe(1);
     expect(times(view, "export function controlLocked")).toBe(0);
-    expect(times(view, "controlLocked()")).toBe(3);
+    // 三个指针入口 + 滚轮 + 右键 + 键盘捕获（定义 + 页头钮）+ 设备键钮，全部问同一把锁。
+    expect(times(view, "controlLocked()")).toBe(8);
     expect(view).toContain("nightTarget() === null");
   });
 });
@@ -228,8 +230,8 @@ describe("暂停和全屏不可点", () => {
     expect(times(view, "mirrorPlaybackReady(mirrorStore." + "state)")).toBe(1);
     expect(times(view, "function playbackLocked")).toBe(1);
     expect(times(view, "export function playbackLocked")).toBe(0);
-    expect(times(view, "playbackLocked()")).toBe(3);
-    expect(mirrorPlaybackReady({ phase: "live", presentBind: "idle" })).toBe(true);
+    // 页头暂停/全屏两颗钮 + 菜单的「面板内全屏」项，都问同一把可播锁。
+    expect(times(view, "playbackLocked()")).toBe(4);    expect(mirrorPlaybackReady({ phase: "live", presentBind: "idle" })).toBe(true);
     expect(mirrorPlaybackReady({ phase: "live", presentBind: "failed" })).toBe(false);
     expect(mirrorPlaybackReady({ phase: "starting", presentBind: "idle" })).toBe(false);
   });
@@ -306,15 +308,19 @@ describe("会话设置推进", () => {
 });
 
 describe("指针离开", () => {
-  it("取消和离开都报离开，按下移动抬起不并", () => {
+  it("取消和离开都报离开，按下移动抬起各走各的入口", () => {
     const view = sourceOf("MirrorView.tsx");
-    expect(times(view, "reportAvailPointer(event, " + "\"leave\")")).toBe(1);
+    // 离开：失焦 + 抬全部（一条 cancel 事件）。
     expect(times(view, "function reportPointerLeave")).toBe(1);
     expect(times(view, "export function reportPointerLeave")).toBe(0);
-    expect(times(view, "={reportPointerLeave}")).toBe(2);
-    expect(view).toContain("reportAvailPointer(event, " + "\"down\")");
-    expect(view).toContain("reportAvailPointer(event, " + "\"move\")");
-    expect(view).toContain("reportAvailPointer(event, " + "\"up\")");
+    // 取消 / 离开 / 丢失捕获三个入口都抬全部（§9 表）。
+    expect(times(view, "={reportPointerLeave}")).toBe(3);
+    expect(view).toContain("focus.blur()");
+    // 按下 / 移动 / 抬起各自一个具名入口，语义由 `input/attach` 的 `pointerEvent` 组。
+    expect(times(view, "onStagePointerDown")).toBe(2);
+    expect(times(view, "onStagePointerUp")).toBe(2);
+    expect(times(view, "onStagePointerMove")).toBe(2);
+    expect(view).toContain("pointerEvent(");
   });
 });
 
@@ -329,7 +335,7 @@ describe("设备键钮", () => {
 });
 
 describe("失败提示", () => {
-  it("四次失败都用错误语气，截图成功不并", () => {
+  it("失败都用错误语气，截图成功不并", () => {
     const view = sourceOf("MirrorView.tsx");
     expect(times(view, "\"error\"" + ")")).toBe(1);
     expect(times(view, "function showFailure")).toBe(1);
@@ -347,7 +353,8 @@ describe("捕获的异常句子", () => {
     expect(times(view, "error" + "Text(e)")).toBe(1);
     expect(times(view, "function caughtText")).toBe(1);
     expect(times(view, "export function caughtText")).toBe(0);
-    expect(times(view, "caughtText(e)")).toBe(4);
+    // 页头开始/停止、质量、夜览、OpenH264、粘贴（菜单 + Ctrl+V 绑定）、捕获 —— 全部同一句。
+    expect(times(view, "caughtText(e)")).toBe(7);
   });
 });
 
@@ -400,13 +407,13 @@ describe("质量下拉", () => {
 });
 
 describe("页头钮尺寸", () => {
-  it("开始、仅显示和下载都是小号，功能栏间隔不并", () => {
+  it("开始、仅显示、键盘和下载都是小号，功能栏间隔不并", () => {
     const view = sourceOf("MirrorView.tsx");
     expect(times(view, "size=" + "\"sm\"")).toBe(0);
     expect(times(view, "return " + "\"sm\"")).toBe(1);
     expect(times(view, "function headerButtonSize")).toBe(1);
     expect(times(view, "export function headerButtonSize")).toBe(0);
-    expect(times(view, "headerButtonSize()")).toBe(4);
+    expect(times(view, "headerButtonSize()")).toBe(5);
     expect(view).toContain("gap=" + "\"sm\"");
   });
 });

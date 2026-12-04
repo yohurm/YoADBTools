@@ -14,21 +14,22 @@ import {
   deviceOfflineText,
   deviceSetNightMode,
   mirrorCloseControl,
-  mirrorInject,
+  mirrorClipboardPaste,
+  mirrorClipboardSend,
+  mirrorInput,
   mirrorLayout,
   mirrorSession,
-  mirrorPointer,
   mirrorScreenshot,
   mirrorStart,
   mirrorStop,
   onDeviceOffline,
+  onMirrorClipboard,
   onMirrorPainted,
   onMirrorPresent,
   onMirrorState,
   settingsSet,
   type AppSettings,
-  type MirrorControlMessage,
-  type MirrorPointerKind,
+  type MirrorInputEvent,
   type MirrorProtocol,
   type PresentBindState,
   type MirrorSessionSnapshot,
@@ -48,6 +49,7 @@ import {
   type AvailZone,
 } from "./layout";
 import { mirrorControlReady, mirrorPointerTarget, mirrorSessionAddressable } from "./control-ready";
+import { clipboardToast } from "./clipboard";
 import type { MirrorScreenshotOutcome } from "./screenshot";
 
 export type MirrorPhase = "idle" | "starting" | "live" | "failed";
@@ -219,6 +221,10 @@ export function createMirrorStore() {
   let lastInsetKey = "";
   const unlistens: Promise<() => void>[] = [];
 
+  /** 剪贴板 toast 宿主（View 注入）。未注入时只记日志。 */
+  let clipboardToastHandler:
+    | ((toast: { text: string; tone: "neutral" | "danger" }) => void)
+    | null = null;
   function runExclusive(fn: () => Promise<void>): Promise<void> {
     const run = gate.then(fn, fn);
     gate = run.then(
@@ -444,17 +450,39 @@ export function createMirrorStore() {
     });
   }
 
-  async function inject(message: MirrorControlMessage): Promise<void> {
-    const serial = mirrorSessionAddressable(state);
-    if (!serial || readOnlyNow()) return;
-    if (!state.control) return;
-    await mirrorInject({ serial, message });
-  }
-
-  function reportPointer(kind: MirrorPointerKind, x: number, y: number): void {
+  /** 唯一输入入口：一批语义事件，带当前世代。门控：可寻址 + 控制开 + 非只读。 */
+  async function sendInput(events: MirrorInputEvent[]): Promise<void> {
+    if (events.length === 0) return;
+    // 呈现失败时舞台不可见，注入无意义（与旧指针路径同一条门控）。
     const serial = mirrorPointerTarget(state);
     if (!serial || readOnlyNow() || !state.control) return;
-    void mirrorPointer({ serial, kind, x, y });
+    const generation = state.generation;
+    if (!generation) return;
+    await mirrorInput({ serial, generation, events });
+  }
+
+  /** 本机 → 设备：粘贴。门控同输入。 */
+  async function pasteToDevice(): Promise<void> {
+    const serial = mirrorPointerTarget(state);
+    if (!serial || readOnlyNow() || !state.control) return;
+    await mirrorClipboardPaste(serial);
+  }
+
+  /**
+   * 指定文本 → 设备：粘贴一次。门控同输入。
+   *
+   * 非 ASCII 输入走这条：用户刚敲的字不在本机剪贴板里，
+   * 读剪贴板只会粘出上一次复制的东西。
+   */
+  async function sendTextToDevice(text: string): Promise<void> {
+    const serial = mirrorPointerTarget(state);
+    if (!serial || readOnlyNow() || !state.control) return;
+    await mirrorClipboardSend(serial, text);
+  }
+
+  /** 剪贴板同步 toast 的宿主回调（View 注入）。 */
+  function bindClipboardToast(handler: (toast: { text: string; tone: "neutral" | "danger" }) => void): void {
+    clipboardToastHandler = handler;
   }
 
   async function setReadOnly(next: boolean): Promise<void> {
@@ -619,6 +647,19 @@ export function createMirrorStore() {
     }),
   );
   unlistens.push(
+    onMirrorClipboard((e) => {
+      const toast = clipboardToast({
+        direction: e.direction,
+        chars: e.chars,
+        ok: e.ok,
+        truncated: e.truncated,
+      });
+      if (!toast) return;
+      if (clipboardToastHandler) clipboardToastHandler(toast);
+      else mirrorInfo(toast.text, { serial: e.serial, direction: e.direction });
+    }),
+  );
+  unlistens.push(
     onDeviceOffline((e) => {
       dropSession(e.serial);
       onBound((event) => {
@@ -647,14 +688,16 @@ export function createMirrorStore() {
     applySettings,
     start,
     stop,
-    inject,
+    sendInput,
+    pasteToDevice,
+    sendTextToDevice,
+    bindClipboardToast,
     setReadOnly,
     persistQuality,
     saveScreenshot,
     setDeviceNight,
     reportAvail,
     leaveAvail,
-    reportPointer,
     setPaused,
     setFullscreen,
   };

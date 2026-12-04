@@ -151,22 +151,27 @@ describe("MirrorView 滚轴", () => {
   });
 
   it("滚动与可见性直接推布局", () => {
-    expect(viewSrc.split("function on" + "Win").length - 1).toBe(0);
-    expect(viewSrc.split("function on" + "Vis").length - 1).toBe(0);
-    expect(viewSrc).not.toContain("on" + "Win");
-    expect(viewSrc).not.toContain("on" + "Vis");
     expect(viewSrc).toContain('listen(window, "scroll", pushLayout, true)');
-    expect(viewSrc).toContain('listen(document, "visibilitychange", pushLayout)');
+    // 可见性变化先推布局，隐藏时再抬全部输入（§9 表）。
+    expect(viewSrc).toContain('listen(document, "visibilitychange", onVisibilityChange)');
+    expect(viewSrc).toContain("if (!documentIsVisible()) dropAllInput()");
+    // 窗口失焦同样抬全部。
+    expect(viewSrc).toContain('listen(window, "blur", onWindowBlur)');
   });
 
   it("监听只登记一次", () => {
     expect(viewSrc.split("add" + "EventListener").length - 1).toBe(1);
     expect(viewSrc.split("remove" + "EventListener").length - 1).toBe(1);
-    expect(viewSrc).toContain('listen(window, "keydown", onEsc)');
+    // 键盘不挂 window：舞台 `onKeyDown`/`onKeyUp` 是唯一入口（焦点在 avail 上）。
+    expect(viewSrc).not.toContain('listen(window, "keydown"');
+    expect(viewSrc).toContain("onKeyDown={onStageKeyDown}");
+    expect(viewSrc).toContain("onKeyUp={onStageKeyUp}");
   });
 
   it("尺寸与主题直接推布局", () => {
-    expect(viewSrc.split("push" + "Layout()").length - 1).toBe(1);
+    // `pushLayout` 只在 onMount 与 onVisibilityChange 被调用；两者都委托同一个函数，
+    // 不存在第二份布局组装。
+    expect(viewSrc.split("push" + "Layout()").length - 1).toBe(2);
     expect(viewSrc).toContain("new ResizeObserver(pushLayout)");
     expect(viewSrc).toContain("onResolvedThemeChange(pushLayout)");
   });

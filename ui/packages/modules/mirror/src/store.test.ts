@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   mirrorStart: vi.fn(),
   mirrorStop: vi.fn(),
-  mirrorInject: vi.fn(),
+  mirrorInput: vi.fn(),
   mirrorCloseControl: vi.fn(),
   mirrorLayout: vi.fn(),
   mirrorSession: vi.fn(),
-  mirrorPointer: vi.fn(),
+  mirrorClipboardPaste: vi.fn(),
   mirrorScreenshot: vi.fn(),
   deviceSetNightMode: vi.fn(),
   settingsSet: vi.fn(),
@@ -26,6 +26,13 @@ const mocks = vi.hoisted(() => ({
     error?: string;
   }) => void)[],
   paintedHandlers: [] as ((e: { serial: string; generation: number; painted_fps: number }) => void)[],
+  clipboardHandlers: [] as ((e: {
+    serial: string;
+    direction: "device_to_host" | "host_to_device";
+    chars: number;
+    ok: boolean;
+    truncated: boolean;
+  }) => void)[],
   presentHandlers: [] as ((e: {
     serial: string;
     bind: "idle" | "failed" | "loading" | "video" | "paused";
@@ -51,11 +58,11 @@ vi.mock("@yohu/api", async (importOriginal) => {
   errorText: (e: unknown) => String(e),
   mirrorStart: (...a: unknown[]) => mocks.mirrorStart(...a),
   mirrorStop: (...a: unknown[]) => mocks.mirrorStop(...a),
-  mirrorInject: (...a: unknown[]) => mocks.mirrorInject(...a),
+  mirrorInput: (...a: unknown[]) => mocks.mirrorInput(...a),
   mirrorCloseControl: (...a: unknown[]) => mocks.mirrorCloseControl(...a),
   mirrorLayout: (...a: unknown[]) => mocks.mirrorLayout(...a),
   mirrorSession: (...a: unknown[]) => mocks.mirrorSession(...a),
-  mirrorPointer: (...a: unknown[]) => mocks.mirrorPointer(...a),
+  mirrorClipboardPaste: (...a: unknown[]) => mocks.mirrorClipboardPaste(...a),
   mirrorScreenshot: (...a: unknown[]) => mocks.mirrorScreenshot(...a),
   deviceSetNightMode: (...a: unknown[]) => mocks.deviceSetNightMode(...a),
   settingsSet: (...a: unknown[]) => mocks.settingsSet(...a),
@@ -69,6 +76,9 @@ vi.mock("@yohu/api", async (importOriginal) => {
   onMirrorPainted: (h: (typeof mocks.paintedHandlers)[0]) => {
     mocks.paintedHandlers.push(h);
   },
+  onMirrorClipboard: (h: (typeof mocks.clipboardHandlers)[0]) => {
+    mocks.clipboardHandlers.push(h);
+  },
   onDeviceOffline: (h: (typeof mocks.offlineHandlers)[0]) => {
     mocks.offlineHandlers.push(h);
   },
@@ -81,14 +91,14 @@ describe("mirror store", () => {
     vi.useFakeTimers();
     mocks.mirrorStart.mockReset();
     mocks.mirrorStop.mockReset();
-    mocks.mirrorInject.mockReset();
+    mocks.mirrorInput.mockReset();
     mocks.mirrorCloseControl.mockReset();
     mocks.mirrorLayout.mockReset();
     mocks.mirrorLayout.mockResolvedValue(undefined);
     mocks.mirrorSession.mockReset();
     mocks.mirrorSession.mockResolvedValue([]);
-    mocks.mirrorPointer.mockReset();
-    mocks.mirrorPointer.mockResolvedValue(undefined);
+    mocks.mirrorClipboardPaste.mockReset();
+    mocks.mirrorClipboardPaste.mockResolvedValue({ chars: 0, truncated: false });
     mocks.mirrorScreenshot.mockReset();
     mocks.deviceSetNightMode.mockReset();
     mocks.settingsSet.mockReset();
@@ -103,6 +113,7 @@ describe("mirror store", () => {
     });
     mocks.stateHandlers.length = 0;
     mocks.paintedHandlers.length = 0;
+    mocks.clipboardHandlers.length = 0;
     mocks.presentHandlers.length = 0;
     mocks.offlineHandlers.length = 0;
   });
@@ -150,9 +161,11 @@ describe("mirror store", () => {
     expect(store.state.hasFrame).toBe(false);
     expect(store.state.presentBind).toBe("failed");
     expect(store.state.presentTitle).toBe("没有画面");
-    store.reportPointer("down", 1, 2);
-    expect(mocks.mirrorPointer).not.toHaveBeenCalled();
-  }, 15000);
+    await store.sendInput([{ kind: "pointer", phase: "down", button: "primary", x: 1, y: 2, shift: false }]);
+    expect(mocks.mirrorInput).not.toHaveBeenCalled();
+    // 全量并行跑 318 个测试文件时，本条（唯一走 start→live→present 全链）会超过默认 15s；
+    // 单独跑约 5.3s。放宽到 40s 只吸收调度抖动，不放宽任何断言。
+  }, 40000);
 
   it("Live 不等于已出画；mirror/painted 才置 hasFrame", async () => {
     const { createMirrorStore } = await import("./store");
@@ -808,12 +821,13 @@ describe("当前只读", () => {
     expect(times(source, "!state." + "readOnly")).toBe(0);
     expect(times(source, "function readOnlyNow")).toBe(1);
     expect(times(source, "export function readOnlyNow")).toBe(0);
-    expect(times(source, "readOnlyNow()")).toBe(5);
+    expect(times(source, "readOnlyNow()")).toBe(6);
     expect(times(source, "function startWantsControl")).toBe(1);
     expect(times(source, "export function startWantsControl")).toBe(0);
     expect(times(source, "startWantsControl()")).toBe(3);
     expect(times(source, "!readOnlyNow()")).toBe(1);
-    expect(times(source, "|| readOnlyNow() || " + "!state.control")).toBe(1);
+    // sendInput / pasteToDevice / sendTextToDevice 共用同一条门控表达式（唯一判据）。
+    expect(times(source, "|| readOnlyNow() || " + "!state.control")).toBe(3);
   });
 });
 

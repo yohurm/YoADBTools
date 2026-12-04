@@ -25,6 +25,13 @@
   min-width: 0;
   min-height: 0;
   display: flex;
+  /* IME sink 的定位容器。 */
+  position: relative;
+  /* 焦点环由壳画，不要浏览器默认描边。 */
+  outline: none;
+  /* 拖动不选中文字、不跟手滚动；滚轮由本页 preventDefault 接管。 */
+  touch-action: none;
+  user-select: none;
 }
 
 .yohu-mirror__hole {
@@ -32,6 +39,21 @@
   min-width: 0;
   min-height: 0;
   display: flex;
+}
+
+/* IME 承接点：捕获时才有内容，平时零占位、不可见、不参与布局。
+ * 用 `position: absolute` 而非 `display: none`——隐藏元素收不到 composition 事件。 */
+.yohu-mirror__ime-sink {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  caret-color: transparent;
 }
 
 .yohu-mirror__hole-copy {

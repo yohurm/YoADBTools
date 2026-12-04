@@ -3,7 +3,7 @@
  */
 
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js";
-import { AndroidKey, boundSerial, connectionOrUsb, DIALOG_FAILED, deviceNightWord, errorText, mirrorIsLive, mirrorIsStarting, mirrorOpenh264Acquire, mirrorPointerCaptures, mirrorPointerReleases, mirrorProtocolOf, ModuleTitle, saveFailedText, type DeviceSession, type MirrorPointerKind, type MirrorProtocol } from "@yohu/api";
+import { boundSerial, connectionOrUsb, DIALOG_FAILED, deviceNightWord, errorText, mirrorIsLive, mirrorIsStarting, mirrorOpenh264Acquire, mirrorProtocolOf, ModuleTitle, saveFailedText, type DeviceSession, type MirrorDeviceKey, type MirrorInputEvent, type MirrorProtocol } from "@yohu/api";
 import { screenshotOutcomeIsFailed, screenshotOutcomeIsSaved } from "./screenshot";
 import {
   dismissKey,
@@ -22,7 +22,9 @@ import {
   createToaster,
   getTheme,
   themeIsDark,
+  matchesChord,
   onResolvedThemeChange,
+  openContextMenu,
   type IconName,
 } from "@yohu/ui";
 
@@ -40,9 +42,17 @@ import {
 } from "./quality";
 import { mirrorControlReady, mirrorHoleCopy, mirrorPictureReady, mirrorPlaybackReady, mirrorSetupEnabled } from "./control-ready";
 import { mirrorStore, type MirrorPhase } from "./store";
+import { buttonOf, mirrorPointerCaptures, mirrorPointerReleases, pointerEvent } from "./input/attach";
+import { MIRROR_BINDINGS } from "./input/bindings";
+import { classifyText } from "./input/classify";
+import { FocusState } from "./input/focus";
+import { InputPump } from "./input/pump";
+import { TextBuffer, TEXT_FLUSH_IDLE_MS } from "./input/text";
+import { wheelUnits } from "./input/wheel";
+import { mirrorStageMenu, type MirrorStageMenuCtx } from "./menu";
 import "./mirror.css";
 
-type DeviceOp = { icon: IconName; title: string; keycode: number };
+type DeviceOp = { icon: IconName; title: string; key: MirrorDeviceKey };
 
 const DEVICE_NIGHT_CONTROL = "设备深浅色";
 
@@ -68,17 +78,17 @@ function deviceNightControlTitle(night: boolean | null): string {
 }
 
 const NAV_OPS: DeviceOp[] = [
-  { icon: "nav-back", title: "返回", keycode: AndroidKey.Back },
-  { icon: "nav-home", title: "Home", keycode: AndroidKey.Home },
-  { icon: "nav-recent", title: "多任务", keycode: AndroidKey.AppSwitch },
-  { icon: "volume-down", title: "音量-", keycode: AndroidKey.VolumeDown },
-  { icon: "volume-up", title: "音量+", keycode: AndroidKey.VolumeUp },
-  { icon: "nav-power", title: "电源", keycode: AndroidKey.Power },
+  { icon: "nav-back", title: "返回", key: "back" },
+  { icon: "nav-home", title: "Home", key: "home" },
+  { icon: "nav-recent", title: "多任务", key: "app_switch" },
+  { icon: "volume-down", title: "音量-", key: "volume_down" },
+  { icon: "volume-up", title: "音量+", key: "volume_up" },
+  { icon: "nav-power", title: "电源", key: "power" },
 ];
 
 const BRIGHTNESS_OPS: DeviceOp[] = [
-  { icon: "brightness-down", title: "亮度-", keycode: AndroidKey.BrightnessDown },
-  { icon: "brightness-up", title: "亮度+", keycode: AndroidKey.BrightnessUp },
+  { icon: "brightness-down", title: "亮度-", key: "brightness_down" },
+  { icon: "brightness-up", title: "亮度+", key: "brightness_up" },
 ];
 
 function viewportAxis(value: number | undefined): number {
@@ -197,8 +207,8 @@ export function MirrorView(props: DeviceSession) {
   };
 
   let stopScroll: (() => void) | undefined;
-  let stopKey: (() => void) | undefined;
   let stopVisibility: (() => void) | undefined;
+  let stopBlur: (() => void) | undefined;
 
   function listen<K extends keyof WindowEventMap>(
     target: Window,
@@ -222,6 +232,291 @@ export function MirrorView(props: DeviceSession) {
     return () => target.removeEventListener(type, handler, capture);
   }
 
+  // 输入状态机（UI 侧）：队列 + 焦点 + IME 缓冲。语义事件由壳翻译成控制字节。
+  const pump = new InputPump();
+  const focus = new FocusState();
+  const textBuf = new TextBuffer();
+  const [capturing, setCapturing] = createSignal(false);
+  let inputRaf = 0;
+  let idleTimer = 0;
+
+  function flushBatch(): void {
+    const events = pump.takeBatch();
+    if (events.length > 0) void mirrorStore.sendInput(events);
+  }
+
+  /** rAF 一帧一包。 */
+  function scheduleFlush(): void {
+    if (inputRaf !== 0) return;
+    inputRaf = window.requestAnimationFrame(() => {
+      inputRaf = 0;
+      flushBatch();
+    });
+  }
+
+  function enqueue(events: MirrorInputEvent[]): void {
+    if (events.length === 0) return;
+    pump.pushAll(events);
+    scheduleFlush();
+  }
+
+  function toPhysical(event: PointerEvent | WheelEvent): { x: number; y: number } {
+    const frame = readClientFrame();
+    return clientPointerPx(event.clientX, event.clientY, frame.dpr, frame.offset);
+  }
+
+  function onStagePointerDown(event: PointerEvent): void {
+    if (controlLocked()) return;
+    const target = event.currentTarget;
+    if (!(target instanceof HTMLElement)) return;
+    const button = buttonOf(event.button);
+    if (!button) return;
+    focus.focusStage();
+    // 舞台收键盘：拖出舞台仍收 move/up，且不因聚焦而滚动页面。
+    target.focus({ preventScroll: true });
+    if (mirrorPointerCaptures("down")) target.setPointerCapture(event.pointerId);
+    const pt = toPhysical(event);
+    enqueue([pointerEvent("down", button, pt.x, pt.y, event.shiftKey)]);
+  }
+
+  function onStagePointerMove(event: PointerEvent): void {
+    if (controlLocked()) return;
+    const button = buttonOf(event.button);
+    const pt = toPhysical(event);
+    enqueue([pointerEvent("move", button ?? "primary", pt.x, pt.y, event.shiftKey)]);
+  }
+
+  function onStagePointerUp(event: PointerEvent): void {
+    const target = event.currentTarget;
+    if (target instanceof HTMLElement && mirrorPointerReleases("up") && target.hasPointerCapture(event.pointerId)) {
+      target.releasePointerCapture(event.pointerId);
+    }
+    if (controlLocked()) return;
+    const button = buttonOf(event.button);
+    if (!button) return;
+    const pt = toPhysical(event);
+    enqueue([pointerEvent("up", button, pt.x, pt.y, event.shiftKey)]);
+  }
+
+  function cancelPointers(): void {
+    const pt = { x: 0, y: 0 };
+    enqueue([pointerEvent("cancel", "primary", pt.x, pt.y, false)]);
+  }
+
+  function onStageWheel(event: WheelEvent): void {
+    if (controlLocked()) return;
+    event.preventDefault();
+    const { h, v } = wheelUnits(event);
+    const pt = toPhysical(event);
+    enqueue([{ kind: "wheel", x: pt.x, y: pt.y, h, v }]);
+  }
+
+  function onStageContextMenu(event: MouseEvent): void {
+    // 控制开：右键已注入设备，抑制原生菜单；控制关：开本页菜单。
+    event.preventDefault();
+    if (canControl()) return;
+    openStageMenu(event.clientX, event.clientY);
+  }
+
+  function openStageMenu(x: number, y: number): void {
+    const ctx: MirrorStageMenuCtx = {
+      control: canControl(),
+      pictureReady: mirrorPictureReady(mirrorStore.state),
+      playbackReady: !playbackLocked(),
+      keyboardCapture: focus.capturing,
+      back: () => void sendDeviceKey("back"),
+      home: () => void sendDeviceKey("home"),
+      appSwitch: () => void sendDeviceKey("app_switch"),
+      copy: () => void sendDeviceCommand({ kind: "clipboard_copy" }),
+      cut: () => void sendDeviceCommand({ kind: "clipboard_cut" }),
+      paste: () => void mirrorStore.pasteToDevice().catch((e) => showFailure(caughtText(e))),
+      screenshot: () => void takeScreenshot(),
+      fullscreen: () => mirrorStore.setFullscreen(!fullscreenOn()),
+      toggleKeyboard: () => toggleKeyboardCapture(),
+    };
+    openContextMenu(mirrorStageMenu, { x, y, ctx });
+  }
+
+  function toggleKeyboardCapture(): void {
+    if (controlLocked()) return;
+    const on = !focus.capturing;
+    focus.setCapture(on);
+    setCapturing(focus.capturing);
+    // 进入捕获聚焦可编辑 sink；退出清空。
+    if (on) {
+      sink?.focus();
+    } else {
+      sink?.blur();
+      const pt = { x: 0, y: 0 };
+      enqueue([pointerEvent("cancel", "primary", pt.x, pt.y, false)]);
+    }
+  }
+
+  let sink: HTMLElement | undefined;
+
+  function onStageKeyDown(event: KeyboardEvent): void {
+    // Esc：先关捕获，无捕获则退全屏。
+    if (dismissKey(event.key)) {
+      if (focus.capturing) {
+        event.preventDefault();
+        toggleKeyboardCapture();
+        return;
+      }
+      if (fullscreenOn()) {
+        event.preventDefault();
+        mirrorStore.setFullscreen(false);
+      }
+      return;
+    }
+    // 绑定表（组件库 matchesChord）：粘贴 / 复制 / 剪切。
+    // **只在捕获开启时生效**：捕获关闭时舞台只是「可点」，键盘归工作台
+    // （Ctrl+T / Ctrl+W 等必须能穿过去，P3-i）。
+    if (focus.capturing) {
+      for (const b of MIRROR_BINDINGS) {
+        if (b.action === "escape") continue;
+        if (!matchesChord(event, b.chord)) continue;
+        event.preventDefault();
+        event.stopPropagation();
+        switch (b.action) {
+          case "paste":
+            void mirrorStore.pasteToDevice().catch((e) => showFailure(caughtText(e)));
+            return;
+          case "copy":
+            void sendDeviceCommand({ kind: "clipboard_copy" });
+            return;
+          case "cut":
+            void sendDeviceCommand({ kind: "clipboard_cut" });
+            return;
+          case "injectPaste":
+            void mirrorStore.pasteToDevice().catch((e) => showFailure(caughtText(e)));
+            return;
+        }
+      }
+    }
+    // 捕获中：除 Esc 外全部进设备（含修饰键 metaState）。
+    if (!focus.capturing) return;
+    if (event.isComposing) {
+      // 组合期不发 Key；文本由 composition 事件收集。
+      return;
+    }
+    event.preventDefault();
+    enqueue([
+      {
+        kind: "key",
+        code: event.code,
+        down: true,
+        repeat: event.repeat,
+        meta: { ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey },
+      },
+    ]);
+  }
+
+  function onStageKeyUp(event: KeyboardEvent): void {
+    if (!focus.capturing) return;
+    if (event.isComposing) return;
+    event.preventDefault();
+    enqueue([
+      {
+        kind: "key",
+        code: event.code,
+        down: false,
+        repeat: false,
+        meta: { ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey },
+      },
+    ]);
+  }
+
+  function onCompositionStart(): void {
+    if (!focus.capturing) return;
+    textBuf.begin();
+    cancelIdleFlush();
+  }
+
+  function onCompositionUpdate(event: CompositionEvent): void {
+    if (!focus.capturing) return;
+    textBuf.update(event.data);
+    // 组合期不产出，但仍续命空闲计时：若浏览器不发 compositionend，flush 也不该抢跑。
+    cancelIdleFlush();
+  }
+
+  function onCompositionEnd(event: CompositionEvent): void {
+    if (!focus.capturing) return;
+    cancelIdleFlush();
+    emitText(textBuf.end(event.data));
+  }
+
+  /** 普通键入（非组合）：进缓冲并立即产出。 */
+  function onSinkInput(event: InputEvent): void {
+    if (!focus.capturing) return;
+    // 组合期的 input 由 composition* 事件覆盖，这里跳过。
+    if (event.isComposing) return;
+    const data = event.data;
+    if (!data) return;
+    emitText(textBuf.type(data));
+    scheduleIdleFlush();
+  }
+
+  /** 空闲 flush 定时器：浏览器不发 compositionend 时兜底。 */
+  function scheduleIdleFlush(): void {
+    cancelIdleFlush();
+    if (!textBuf.pending) return;
+    idleTimer = window.setTimeout(() => {
+      idleTimer = 0;
+      emitText(textBuf.flush());
+    }, TEXT_FLUSH_IDLE_MS);
+  }
+
+  function cancelIdleFlush(): void {
+    if (idleTimer !== 0) window.clearTimeout(idleTimer);
+    idleTimer = 0;
+  }
+
+  /** ASCII 走 Text；CJK/emoji 走剪贴板粘贴（无法观测服务端丢字，故按策略分流）。 */
+  function emitText(chunks: string[]): void {
+    for (const chunk of chunks) {
+      const cls = classifyText(chunk);
+      if (cls === "text") {
+        enqueue([{ kind: "text", text: chunk }]);
+      } else if (cls === "clipboard") {
+        // 非 ASCII：把**这段字**送进设备剪贴板再粘贴。不能读本机剪贴板——
+        // 用户刚敲的字不在里面，读出来的只会是上一次复制的内容。
+        void mirrorStore.sendTextToDevice(chunk).catch(() => undefined);
+      }
+    }
+  }
+
+  function sendDeviceKey(key: MirrorDeviceKey): void {
+    enqueue([{ kind: "device_key", key }]);
+  }
+
+  function sendDeviceCommand(command: Extract<MirrorInputEvent, { kind: "device_command" }>["command"]): void {
+    enqueue([{ kind: "device_command", command }]);
+  }
+
+  async function takeScreenshot(): Promise<void> {
+    await screenshot();
+  }
+
+  /** 切走 / 失焦：抬全部按下的键与按钮，并关捕获（§9 表：`blur` / `visibilitychange`）。 */
+  function dropAllInput(): void {
+    cancelIdleFlush();
+    textBuf.begin();
+    textBuf.end("");
+    if (capturing()) toggleKeyboardCapture();
+    else focus.blur();
+    cancelPointers();
+    pump.clear();
+  }
+
+  function onVisibilityChange(): void {
+    pushLayout();
+    if (!documentIsVisible()) dropAllInput();
+  }
+
+  function onWindowBlur(): void {
+    dropAllInput();
+  }
+
   onMount(() => {
     applySessionSettings();
     pushLayout();
@@ -231,42 +526,29 @@ export function MirrorView(props: DeviceSession) {
     }
     stopTheme = onResolvedThemeChange(pushLayout);
     stopScroll = listen(window, "scroll", pushLayout, true);
-    stopKey = listen(window, "keydown", onEsc);
-    stopVisibility = listen(document, "visibilitychange", pushLayout);
+    stopVisibility = listen(document, "visibilitychange", onVisibilityChange);
+    stopBlur = listen(window, "blur", onWindowBlur);
+    mirrorStore.bindClipboardToast((toast) =>
+      toaster.show(toast.text, toast.tone === "danger" ? "error" : "info"),
+    );
   });
   onCleanup(() => {
     if (layoutRaf !== 0) window.cancelAnimationFrame(layoutRaf);
     layoutRaf = 0;
+    if (inputRaf !== 0) window.cancelAnimationFrame(inputRaf);
+    inputRaf = 0;
+    cancelIdleFlush();
     zoneObserver?.disconnect();
     stopTheme?.();
     stopScroll?.();
-    stopKey?.();
     stopVisibility?.();
+    stopBlur?.();
     mirrorStore.leaveAvail();
   });
 
-  function onEsc(e: KeyboardEvent): void {
-    if (!dismissKey(e.key) || !fullscreenOn()) return;
-    e.preventDefault();
-    mirrorStore.setFullscreen(false);
-  }
-
-  function reportAvailPointer(event: PointerEvent, kind: MirrorPointerKind): void {
-    if (controlLocked()) return;
-    const target = event.currentTarget;
-    if (!(target instanceof HTMLElement)) return;
-    if (mirrorPointerCaptures(kind)) {
-      target.setPointerCapture(event.pointerId);
-    } else if (mirrorPointerReleases(kind) && target.hasPointerCapture(event.pointerId)) {
-      target.releasePointerCapture(event.pointerId);
-    }
-    const frame = readClientFrame();
-    const pt = clientPointerPx(event.clientX, event.clientY, frame.dpr, frame.offset);
-    mirrorStore.reportPointer(kind, pt.x, pt.y);
-  }
-
-  function reportPointerLeave(event: PointerEvent): void {
-    reportAvailPointer(event, "leave");
+  function reportPointerLeave(): void {
+    focus.blur();
+    cancelPointers();
   }
 
   createEffect(() => {
@@ -339,13 +621,8 @@ export function MirrorView(props: DeviceSession) {
     return nightIsOn(nightNow());
   }
 
-  async function tapKey(keycode: number): Promise<void> {
-    await mirrorStore.inject({ kind: "key", keycode, down: true });
-    await mirrorStore.inject({ kind: "key", keycode, down: false });
-  }
-
-  async function runOp(op: DeviceOp): Promise<void> {
-    await tapKey(op.keycode);
+  function runOp(op: DeviceOp): void {
+    sendDeviceKey(op.key);
   }
 
   function DeviceOpButton(props: { op: DeviceOp }): JSX.Element {
@@ -478,6 +755,34 @@ export function MirrorView(props: DeviceSession) {
               </YoButton>
             ),
           },
+          {
+            key: "keyboard",
+            node: (
+              <YoButton
+                size={headerButtonSize()}
+                buttonStyle={capturing() ? "emphasized" : "normal"}
+                tone={capturing() ? "accent" : "neutral"}
+                aria-pressed={capturing()}
+                disabled={controlLocked()}
+                onClick={toggleKeyboardCapture}
+              >
+                键盘
+              </YoButton>
+            ),
+          },
+          {
+            key: "more",
+            node: (
+              <YoIconButton
+                icon="list"
+                title="更多"
+                onClick={(event) => {
+                  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+                  openStageMenu(rect.left, rect.bottom);
+                }}
+              />
+            ),
+          },
         ]}
       />
 
@@ -488,12 +793,32 @@ export function MirrorView(props: DeviceSession) {
               avail = el;
             }}
             class="yohu-mirror__avail"
-            onPointerDown={(event) => reportAvailPointer(event, "down")}
-            onPointerMove={(event) => reportAvailPointer(event, "move")}
-            onPointerUp={(event) => reportAvailPointer(event, "up")}
+            tabindex="0"
+            draggable={false}
+            onPointerDown={onStagePointerDown}
+            onPointerMove={onStagePointerMove}
+            onPointerUp={onStagePointerUp}
             onPointerCancel={reportPointerLeave}
+            onLostPointerCapture={reportPointerLeave}
             onPointerLeave={reportPointerLeave}
+            onWheel={onStageWheel}
+            onContextMenu={onStageContextMenu}
+            onKeyDown={onStageKeyDown}
+            onKeyUp={onStageKeyUp}
           >
+            {/* 可编辑 sink：捕获开启时承接 IME composition 事件（非可编辑元素的 composition 行为不可依赖）。 */}
+            <div
+              ref={(el) => {
+                sink = el;
+              }}
+              class="yohu-mirror__ime-sink"
+              contentEditable={capturing()}
+              aria-hidden="true"
+              onCompositionStart={onCompositionStart}
+              onCompositionUpdate={onCompositionUpdate}
+              onCompositionEnd={onCompositionEnd}
+              onInput={onSinkInput}
+            />
             <div class="yohu-mirror__hole" aria-hidden={stageHole() ? undefined : "true"}>
               <Show when={stageHole()}>
                 {(copy) => (
