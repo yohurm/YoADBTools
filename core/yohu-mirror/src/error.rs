@@ -23,6 +23,12 @@ pub enum ProtocolFault {
     EmptyMedia,
     #[error("媒体包过大: {size}")]
     MediaTooLarge { size: u32 },
+    #[error("未知设备消息类型 {kind}")]
+    UnknownDeviceMessage { kind: u8 },
+    #[error("设备剪贴板文本过长: {len}")]
+    DeviceMessageTooLong { len: usize },
+    #[error("设备剪贴板文本不是合法 UTF-8")]
+    DeviceMessageNotUtf8,
 }
 
 /// 视频编码事实。未知编码失败，不默认成 H.264。

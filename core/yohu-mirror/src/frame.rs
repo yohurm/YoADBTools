@@ -339,11 +339,14 @@ mod tests {
         let ready = pipe.drain_ready();
         assert_eq!(ready.len(), 2);
         assert!(pipe.drain_ready().is_empty());
-        let batch = pipe.recv_batch(Some(frame(false, false, 2))).expect("batch");
+        let batch = pipe
+            .recv_batch(Some(frame(false, false, 2)))
+            .expect("batch");
         assert_eq!(batch.len(), 1);
         assert_eq!(batch[0].pts, 2);
         assert!(pipe.recv_batch(None).is_none());
-        let windows = include_str!("../../../app/yohu-adbtools/src/mirror_present/windows/decode.rs");
+        let windows =
+            include_str!("../../../app/yohu-adbtools/src/mirror_present/windows/decode.rs");
         let macos = include_str!("../../../app/yohu-adbtools/src/mirror_present/macos/decode.rs");
         assert!(!windows.contains("try_recv"));
         assert!(!macos.contains("try_recv"));

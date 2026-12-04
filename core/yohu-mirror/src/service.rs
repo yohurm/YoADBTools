@@ -17,6 +17,7 @@ use crate::error::MirrorError;
 use crate::frame::{content_size_usable, FramePipe};
 use crate::session::{self, MirrorSessionRequest, SessionOpts};
 use crate::slot::{self, Phase, StartAction};
+use crate::text_chan::DeviceTextSink;
 use crate::tunnel::{self, WarmTunnel};
 use crate::warm::{self, TakeStep, WarmEntry};
 
@@ -67,6 +68,8 @@ pub struct MirrorService {
     inner: Mutex<Inner>,
     changed: Notify,
     root_cancel: CancellationToken,
+    /// 设备剪贴板正文通道（不经 `AppEvent`；壳侧消费见 `mirror_clipboard`）。
+    texts: DeviceTextSink,
 }
 
 /// 投影用的槽位行。壳再叠呈现闩。
@@ -91,6 +94,7 @@ impl MirrorService {
         sink: mpsc::Sender<AppEvent>,
         server_path: PathBuf,
         root_cancel: CancellationToken,
+        texts: DeviceTextSink,
     ) -> Arc<Self> {
         Arc::new(Self {
             adb,
@@ -103,6 +107,7 @@ impl MirrorService {
             }),
             changed: Notify::new(),
             root_cancel,
+            texts,
         })
     }
 
@@ -295,6 +300,7 @@ impl MirrorService {
                     req: req.clone(),
                     server_path: self.server_path.clone(),
                     frames: Arc::clone(&frames),
+                    texts: self.texts.clone(),
                     warm: warm.take(),
                 },
                 rx,
@@ -340,6 +346,16 @@ impl MirrorService {
             }
         }
         self.changed.notify_waiters();
+    }
+
+    /// `serial` 当前槽位的世代是否就是 `generation`（且 Live）。投屏剪贴板门控用。
+    ///
+    /// 不直接比较槽位字段：世代与相位的判定只走 [`Self::session_rows`]，
+    /// 那已是「什么算活跃会话」的唯一投影（`error.rs` 的守卫测试盯着这点）。
+    pub fn has_generation(&self, serial: &str, generation: u64) -> bool {
+        self.session_rows()
+            .into_iter()
+            .any(|row| row.serial == serial && row.generation == generation)
     }
 
     /// Starting 与 Live。Stopping 不进投影。
@@ -485,6 +501,10 @@ impl MirrorService {
         }
     }
 
+    /// 注入一条控制消息。
+    ///
+    /// **不阻塞**（ADR-v6-052 P0-i）：控制通道有界，满了就丢这一条并记 debug——
+    /// 输入是「尽力而为」的流，卡住调用线程比丢一条移动事件更糟。
     pub async fn inject(
         &self,
         serial: &str,
@@ -500,9 +520,14 @@ impl MirrorService {
         let Some(tx) = tx else {
             return Err(MirrorError::NoControl);
         };
-        tx.send(ControlCmd::Send(crate::control::encode(&message)))
-            .await
-            .map_err(|_| MirrorError::NoControl)
+        match tx.try_send(ControlCmd::Send(crate::control::encode(&message))) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                tracing::debug!(serial, "控制通道已满，丢弃本条注入");
+                Ok(())
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(MirrorError::NoControl),
+        }
     }
 
     pub fn close_control(&self, serial: &str) -> Result<(), MirrorError> {
@@ -792,6 +817,7 @@ mod tests {
             sink,
             PathBuf::from("missing-scrcpy-server"),
             CancellationToken::new(),
+            crate::text_chan::channel().0,
         )
     }
 
@@ -820,6 +846,7 @@ mod tests {
             sink,
             PathBuf::from("missing-scrcpy-server"),
             CancellationToken::new(),
+            crate::text_chan::channel().0,
         );
         let mut slot = test_slot(Phase::Live);
         slot.generation = 4;
@@ -857,6 +884,51 @@ mod tests {
 
         svc.republish("missing").await;
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn inject_does_not_block_when_control_channel_is_full() {
+        // §15 背压：CONTROL_CHAN 满时丢弃并返回 Ok，不阻塞调用方。
+        let (sink, _rx) = mpsc::channel(1);
+        let svc = MirrorService::new(
+            dummy_adb(),
+            sink,
+            PathBuf::from("missing-scrcpy-server"),
+            CancellationToken::new(),
+            crate::text_chan::channel().0,
+        );
+        let (tx, _control_rx) = mpsc::channel(CONTROL_CHAN);
+        let mut slot = test_slot(Phase::Live);
+        slot.control = true;
+        slot.control_tx = Some(tx);
+        svc.lock_inner().slots.insert("S1".into(), slot);
+
+        // 通道容量 CONTROL_CHAN，塞满它（接收端不消费）。
+        for _ in 0..CONTROL_CHAN {
+            let message = MirrorControlMessage::Key {
+                keycode: yohu_protocol::android_key::HOME,
+                down: true,
+                repeat: 0,
+                meta_state: 0,
+            };
+            svc.inject("S1", message).await.expect("有空间时必须 Ok");
+        }
+        // 再多一条：满 → 丢弃，仍 Ok，且**立刻返回**（不阻塞）。
+        let overflow = tokio::time::timeout(
+            std::time::Duration::from_millis(200),
+            svc.inject(
+                "S1",
+                MirrorControlMessage::Key {
+                    keycode: yohu_protocol::android_key::HOME,
+                    down: false,
+                    repeat: 0,
+                    meta_state: 0,
+                },
+            ),
+        )
+        .await;
+        assert!(overflow.is_ok(), "通道满时 inject 不得阻塞");
+        assert!(overflow.expect("未超时").is_ok(), "丢弃不是错误");
     }
 
     #[tokio::test]

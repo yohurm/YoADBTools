@@ -24,7 +24,7 @@ fn lock_device() -> std::sync::MutexGuard<'static, ()> {
 
 use yohu_adb::{AdbClient, ToolResolver};
 use yohu_mirror::MirrorSessionRequest;
-use yohu_mirror::{FramePipe, MirrorService};
+use yohu_mirror::{device_text_channel, FramePipe, MirrorService};
 use yohu_protocol::{scrcpy, AppEvent, MirrorControlMessage, MirrorSessionState};
 
 fn real_adb() -> PathBuf {
@@ -79,7 +79,13 @@ fn start_req(serial: &str, control: bool, force_forward: bool) -> MirrorSessionR
 }
 
 fn service(client: Arc<AdbClient>, tx: mpsc::Sender<AppEvent>, jar: PathBuf) -> Arc<MirrorService> {
-    MirrorService::new(client, tx, jar, CancellationToken::new())
+    MirrorService::new(
+        client,
+        tx,
+        jar,
+        CancellationToken::new(),
+        device_text_channel().0,
+    )
 }
 
 struct LiveStream {
@@ -437,11 +443,7 @@ async fn real_mirror_missing_server_errors() {
         stream.packets
     );
     assert!(
-        stream
-            .failed
-            .as_deref()
-            .unwrap_or("")
-            .contains("投屏组件"),
+        stream.failed.as_deref().unwrap_or("").contains("投屏组件"),
         "错误应是 MirrorError::ServerMissing 的公开句（缺少投屏组件）: {:?}",
         stream.failed
     );

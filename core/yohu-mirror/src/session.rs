@@ -35,6 +35,8 @@ pub struct SessionOpts {
     pub req: MirrorSessionRequest,
     pub server_path: PathBuf,
     pub frames: Arc<FramePipe>,
+    /// 设备剪贴板正文通道（不经 `AppEvent`）。
+    pub texts: crate::text_chan::DeviceTextSink,
     pub warm: Option<WarmTunnel>,
 }
 
@@ -232,6 +234,7 @@ async fn run_attempt(
         started,
         sink,
         control_rx,
+        texts: opts.texts.clone(),
         on_live,
     })
     .await;
@@ -270,6 +273,7 @@ struct AfterSpawn<'a, F> {
     started: Instant,
     sink: mpsc::Sender<yohu_protocol::AppEvent>,
     control_rx: mpsc::Receiver<ControlCmd>,
+    texts: crate::text_chan::DeviceTextSink,
     on_live: F,
 }
 
@@ -324,7 +328,30 @@ async fn run_after_spawn<F: FnOnce(u32, u32, &str)>(
 
     if let Some(stream) = control_stream.take() {
         let (read_half, write_half) = stream.into_split();
-        tokio::spawn(control::drain_control_reads(read_half, ctx.cancel.clone()));
+        let texts = ctx.texts.clone();
+        let read_cancel = ctx.cancel.clone();
+        let read_serial = serial.clone();
+        let read_generation = ctx.generation;
+        let attempt = ctx.cancel.clone();
+        tokio::spawn(async move {
+            let end = control::read_device_messages(
+                read_half,
+                read_cancel,
+                read_serial.clone(),
+                read_generation,
+                texts,
+            )
+            .await;
+            // 读侧结束＝链路已断：取消本次 attempt，让会话收敛到 Failed/Stopped。
+            if !matches!(end, crate::devicemsg::ReadEnd::Cancelled) {
+                tracing::info!(
+                    serial = %read_serial,
+                    generation = read_generation,
+                    "控制通道读侧结束，取消本次投屏尝试"
+                );
+                attempt.cancel();
+            }
+        });
         tokio::spawn(control::drive_writes(
             write_half,
             ctx.control_rx,
@@ -408,6 +435,7 @@ mod tests {
                 },
                 server_path: PathBuf::from("missing-scrcpy-server"),
                 frames: Arc::clone(&frames),
+                texts: crate::text_chan::channel().0,
                 warm: Some(WarmTunnel::Forward { scid: 1, port: 2 }),
             },
             ctrl_rx,

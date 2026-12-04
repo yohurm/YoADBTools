@@ -17,6 +17,9 @@ pub fn server_argv(req: &MirrorSessionRequest, scid: u32, forward: bool) -> Vec<
         format!("video_bit_rate={}", req.video_bit_rate),
         "cleanup=false".into(),
         "power_on=true".into(),
+        // 显式钉住：设备剪贴板变化由服务端主动推 DeviceMessage type 0。
+        // 4.1 默认也是 true，但版本钉死，默认值不算契约。
+        "clipboard_autosync=true".into(),
         IGNORE_VIDEO_ENCODER_CONSTRAINTS.into(),
         format!("video_codec_options={VIDEO_CODEC_OPTIONS}"),
     ];
@@ -62,6 +65,7 @@ mod tests {
         assert!(line.contains("max_size=0"));
         assert!(line.contains("ignore_video_encoder_constraints=true"));
         assert!(line.contains("video_bit_rate=4000000"));
+        assert!(line.contains("clipboard_autosync=true"));
         assert!(!line.contains("max_fps="));
         assert!(!line.contains("tunnel_forward"));
         assert!(line.contains(scrcpy::SERVER_VERSION));
