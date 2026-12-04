@@ -16,6 +16,6 @@ pub use fault::{
     not_a_directory_text, permission_denied_text, read_only_text, readlink_unparseable_text,
     remote_failed_text, remote_not_found_text, FileError, PROGRESS_JOIN,
 };
-pub use mutate::FileMutator;
+pub use mutate::{FileMutator, RENAME_ATTEMPT_LIMIT};
 pub use transfer::{TransferRunner, TransferSpec};
 pub use tree::{TreeEntry, MAX_TREE_ENTRIES};

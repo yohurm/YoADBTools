@@ -274,7 +274,7 @@ fn apply_done_local_len(progress: &mut TransferProgress, local: &Path) {
 }
 
 /// `FileError` → wire。Cancelled / ProgressClosed / 树错误不进事件。禁止 `_` 吞变体。
-fn wire_fault(err: &FileError) -> Option<TransferFault> {
+pub(crate) fn wire_fault(err: &FileError) -> Option<TransferFault> {
     match err {
         FileError::InvalidName(detail) => Some(TransferFault::InvalidName {
             detail: detail.clone(),
@@ -299,10 +299,10 @@ fn wire_fault(err: &FileError) -> Option<TransferFault> {
         FileError::LocalNotFound(path) => Some(TransferFault::LocalNotFound { path: path.clone() }),
         FileError::Local(path) => Some(TransferFault::Local { path: path.clone() }),
         FileError::ProgressJoin => Some(TransferFault::ProgressJoin),
+        FileError::TreeLimit(limit) => Some(TransferFault::TreeLimit { limit: *limit }),
+        FileError::TreeDepth(depth) => Some(TransferFault::TreeDepth { depth: *depth }),
         FileError::ProgressClosed
         | FileError::EmptyTree(_)
-        | FileError::TreeLimit(_)
-        | FileError::TreeDepth(_)
         | FileError::BrowseMalformed(_)
         | FileError::NotAttached => None,
         FileError::Adb(AdbError::Cancelled) => None,
