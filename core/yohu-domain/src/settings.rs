@@ -33,8 +33,14 @@ pub enum SettingError {
     ExpectMirrorProtocol(&'static str),
     #[error("{0} 必须是 yohu 或 logcat")]
     ExpectLogColorScheme(&'static str),
+    #[error("{0} 必须是 back、forward 或 none")]
+    ExpectMirrorRightClick(&'static str),
+    #[error("{0} 必须是 home、forward 或 none")]
+    ExpectMirrorMiddleClick(&'static str),
     #[error("{0} 必须是 clip 或 wrap")]
     ExpectLogLineLayout(&'static str),
+    #[error("{0} 必须是 rename 或 skip")]
+    ExpectPasteConflict(&'static str),
     #[error(
         "{0} 必须是 collapsed、expanded 或 groups，且 ids 为至多 256 个命令组 ID（每个 1–128 字）"
     )]
@@ -151,11 +157,26 @@ pub fn apply_setting(
         SettingKey::MirrorOpenh264 => {
             settings.mirror_openh264 = must_bool(key, value)?;
         }
+        SettingKey::MirrorRightClick => {
+            settings.mirror_right_click = serde_json::from_value(value.clone())
+                .map_err(|_| SettingError::ExpectMirrorRightClick(key.as_str()))?;
+        }
+        SettingKey::MirrorMiddleClick => {
+            settings.mirror_middle_click = serde_json::from_value(value.clone())
+                .map_err(|_| SettingError::ExpectMirrorMiddleClick(key.as_str()))?;
+        }
+        SettingKey::MirrorClipboardSync => {
+            settings.mirror_clipboard_sync = must_bool(key, value)?;
+        }
         SettingKey::TerminalPrependAdb => {
             settings.terminal_prepend_adb = must_bool(key, value)?;
         }
         SettingKey::FilesDropIntoFolder => {
             settings.files_drop_into_folder = must_bool(key, value)?;
+        }
+        SettingKey::FilesPasteConflict => {
+            settings.files_paste_conflict = serde_json::from_value(value.clone())
+                .map_err(|_| SettingError::ExpectPasteConflict(key.as_str()))?;
         }
         SettingKey::TerminalTimeFormat => {
             settings.terminal_time_format = must_clock_format(key, value)?;
@@ -263,6 +284,19 @@ mod tests {
         assert!(s.terminal_prepend_adb);
         apply_setting(&mut s, SettingKey::FilesDropIntoFolder, &json!(true)).unwrap();
         assert!(s.files_drop_into_folder);
+    }
+
+    #[test]
+    fn files_paste_conflict_applies_and_defaults_to_rename() {
+        use yohu_protocol::PasteConflict;
+        let mut s = AppSettings::default();
+        assert_eq!(s.files_paste_conflict, PasteConflict::Rename);
+        apply_setting(&mut s, SettingKey::FilesPasteConflict, &json!("skip")).unwrap();
+        assert_eq!(s.files_paste_conflict, PasteConflict::Skip);
+        let err =
+            apply_setting(&mut s, SettingKey::FilesPasteConflict, &json!("overwrite")).unwrap_err();
+        assert!(matches!(err, SettingError::ExpectPasteConflict(_)));
+        assert!(err.to_string().contains("rename"));
     }
 
     #[test]

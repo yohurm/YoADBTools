@@ -26,10 +26,9 @@ pub fn parent_within_safety(path: &str, roots: &[&str]) -> Option<String> {
         return None;
     }
     let parent_path = RemotePath::parse(&parent).ok()?;
-    let under = roots.iter().any(|root| {
-        RemotePath::parse(root)
-            .is_ok_and(|root| parent_path.is_under(&root))
-    });
+    let under = roots
+        .iter()
+        .any(|root| RemotePath::parse(root).is_ok_and(|root| parent_path.is_under(&root)));
     under.then_some(parent)
 }
 

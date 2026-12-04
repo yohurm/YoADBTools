@@ -39,7 +39,10 @@ pub struct PathParseErr {
 pub type PathParseResult = Result<PathParseOk, PathParseErr>;
 
 fn reject_empty_path(applied: Vec<PathStrategy>) -> PathParseErr {
-    PathParseErr { reason: "路径为空", applied }
+    PathParseErr {
+        reason: "路径为空",
+        applied,
+    }
 }
 
 /// 句法解析。`current` 只在相对路径时拼接。

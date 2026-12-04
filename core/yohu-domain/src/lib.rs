@@ -14,6 +14,7 @@ pub mod log_filter;
 pub mod log_format;
 pub mod log_signal;
 pub mod mirror;
+pub mod mirror_key;
 pub mod path;
 pub mod path_input;
 pub mod safety;
@@ -42,8 +43,7 @@ pub use datetime::{
 };
 pub use focus::{
     assert_device_online, assert_targets_online, device_not_online_text, reconcile_focus,
-    DEVICE_UNSELECTED,
-    DeviceSessionError, SelectionMode,
+    DeviceSessionError, SelectionMode, DEVICE_UNSELECTED,
 };
 pub use log_bind::{
     pid_set_of, rebind_pids, to_wire_filter, FilterScopeInput, PidBinding, HISTORY_PID_CAP,
