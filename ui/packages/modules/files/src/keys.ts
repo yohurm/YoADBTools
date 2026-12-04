@@ -5,7 +5,16 @@
 import { joinPath } from "@yohu/api";
 import { whenList, whenPanel, type KeyBinding } from "@yohu/ui";
 
-export type FilesKeyAction = "select-all" | "copy" | "delete" | "refresh" | "go-up" | "open" | "edit-path";
+export type FilesKeyAction =
+  | "select-all"
+  | "copy"
+  | "cut"
+  | "paste"
+  | "delete"
+  | "refresh"
+  | "go-up"
+  | "open"
+  | "edit-path";
 
 export function filesKeyIsSelectAll(action: FilesKeyAction): boolean {
   return action === "select-all";
@@ -13,6 +22,14 @@ export function filesKeyIsSelectAll(action: FilesKeyAction): boolean {
 
 export function filesKeyIsCopy(action: FilesKeyAction): boolean {
   return action === "copy";
+}
+
+export function filesKeyIsCut(action: FilesKeyAction): boolean {
+  return action === "cut";
+}
+
+export function filesKeyIsPaste(action: FilesKeyAction): boolean {
+  return action === "paste";
 }
 
 export function filesKeyIsDelete(action: FilesKeyAction): boolean {
@@ -40,6 +57,9 @@ export const FILES_LIST_SELECTOR = ".yohu-files__table-list";
 export const FILES_KEY_BINDINGS: readonly KeyBinding<FilesKeyAction>[] = [
   { action: "select-all", key: "a", ctrl: true, when: whenList },
   { action: "copy", key: "c", ctrl: true, when: whenList },
+  { action: "cut", key: "x", ctrl: true, when: whenList },
+  // 粘贴落点是当前目录，不要求列表有焦点（列表可能为空）。
+  { action: "paste", key: "v", ctrl: true, when: whenPanel },
   { action: "delete", key: "delete", when: whenList },
   { action: "open", key: "enter", when: whenList },
   { action: "go-up", key: "backspace", when: whenList },

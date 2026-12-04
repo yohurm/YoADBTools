@@ -28,6 +28,8 @@ import {
   remoteFailedText,
   remoteNotFoundText,
   traversalText,
+  treeDepthText,
+  treeLimitText,
   isTerminalTransfer,
   transferIsCancelled,
   transferIsDone,
@@ -152,6 +154,10 @@ export function transferFaultText(fault: TransferFault | undefined): string {
       return TOOL_UNAVAILABLE;
     case "progress_join":
       return PROGRESS_JOIN;
+    case "tree_limit":
+      return treeLimitText(fault.limit);
+    case "tree_depth":
+      return treeDepthText(fault.depth);
   }
 }
 

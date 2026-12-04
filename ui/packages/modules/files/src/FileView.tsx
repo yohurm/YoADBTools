@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 文件管理 View：挂载、传 ref、接线 store。拖放会话与对话框自持状态。
  */
 
@@ -32,6 +32,8 @@ import { TransferToasts } from "./TransferToasts";
 import { createDropSession } from "./drop-session";
 import {
   copyRemotePaths,
+  filesKeyIsCut,
+  filesKeyIsPaste,
   FILES_KEY_BINDINGS,
   FILES_LIST_SELECTOR,
   filesKeyIsCopy,
@@ -49,6 +51,7 @@ import { childPath } from "./model";
 import { AddressSlot } from "./AddressSlot";
 import { listingStore } from "./listing";
 import { transferStore } from "./transfers";
+import { clipboardStore, copyNoteTone } from "./clipboard";
 import "./files.css";
 
 export function FileView(props: DeviceSession) {
@@ -68,6 +71,16 @@ export function FileView(props: DeviceSession) {
   const previewShown = (): boolean => listingStore.ui.previewOpen;
   const showFailure = (failure: string | undefined): void => {
     if (failure) toaster.show(failure, "error");
+  };
+  /**
+   * 复制/剪切的提示。
+   *
+   * 目录树触顶**不是失败**：私有格式照写，应用内粘贴仍可用，只是拖到资源管理器
+   * 会少条目。所以按「提示」而不是「错误」弹，避免用户以为复制没成。
+   */
+  const showCopyNote = (note: string | undefined): void => {
+    if (!note) return;
+    toaster.show(note, copyNoteTone(note));
   };
   const hostPathAbsent = (path: string | undefined): path is undefined | "" => !path;
 
@@ -138,6 +151,23 @@ export function FileView(props: DeviceSession) {
   const copySelected = (): void => {
     const names = listingStore.selectionNames();
     if (names.length === 0) return;
+    void clipboardStore.copy(names).then(showCopyNote);
+  };
+
+  const cutSelected = (): void => {
+    const names = listingStore.selectionNames();
+    if (names.length === 0) return;
+    void clipboardStore.cut(names).then(showCopyNote);
+  };
+
+  const pasteInto = (): void => {
+    void clipboardStore.paste().then((outcome) => showFailure(outcome.text));
+  };
+
+  /** 只写纯文本（老习惯）：每行一条设备绝对路径。 */
+  const copySelectedPath = (): void => {
+    const names = listingStore.selectionNames();
+    if (names.length === 0) return;
     const text = copyRemotePaths(listingStore.session.path, names);
     void writeClipboard(text).then((result) => {
       const failure = clipboardFailureText(result);
@@ -176,6 +206,14 @@ export function FileView(props: DeviceSession) {
       copySelected();
       return;
     }
+    if (filesKeyIsCut(action)) {
+      cutSelected();
+      return;
+    }
+    if (filesKeyIsPaste(action)) {
+      pasteInto();
+      return;
+    }
     if (filesKeyIsDelete(action)) {
       askDeleteSelection();
       return;
@@ -197,7 +235,11 @@ export function FileView(props: DeviceSession) {
 
   onMount(() => {
     listingStore.attachView();
-    onCleanup(() => listingStore.detachView());
+    void clipboardStore.subscribe();
+    onCleanup(() => {
+      listingStore.detachView();
+      clipboardStore.dispose();
+    });
     if (!pageEl) return;
     const stopKeys = attachPanelKeys(pageEl, {
       listSelector: FILES_LIST_SELECTOR,
@@ -224,6 +266,9 @@ export function FileView(props: DeviceSession) {
         newDir: () => createDialog?.open("dir"),
         download: startDownload,
         copy: copySelected,
+        cut: cutSelected,
+        paste: pasteInto,
+        copyPath: copySelectedPath,
         rename: askRenameSelection,
         remove: () => askDeleteSelection(),
       },
