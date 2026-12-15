@@ -3,8 +3,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/verify-v6-full.ps1
 # 覆盖：启动 / 设备扫描 / 终端（库加载/执行/命令管理）/ 文件（浏览/传输/删除）/
 #       日志（多会话/过滤/导出）/ 投屏（P0–P3 交互与剪贴板）/ 设置；退出后检查 crash 日志。
-# 投屏条目对应 docs/architecture/投屏交互-v6.md §14 的 P0-a…P3-m（共 55 个 id）。
-# 64 步里 51 步是投屏：45 步单 id、3 步各覆盖两个 id（P1-c/d、P2-j/k、P3-b/c）、3 步是 P0 前提/开关这类无 id 的铺垫。
+# 投屏条目对应 docs/architecture/投屏交互-v6.md §14 的 P0-a…P3-n（共 56 个 id）。
+# 65 步里 52 步是投屏：46 步单 id、3 步各覆盖两个 id（P1-c/d、P2-j/k、P3-b/c）、3 步是 P0 前提/开关这类无 id 的铺垫。
 # 只靠单测（观察面 ①，无真机动作）的条目不在本脚本里造步骤：
 #   P0-e/P0-f（世代丢弃）、P0-g（空批/超长批）、P0-i（控制通道满不阻塞）。
 # 需要外部注入手段的条目在检查文本里注明「无手段则记未验证」，不伪装通过：
@@ -98,6 +98,7 @@ $steps = @(
     @{ Name = "投屏-P3-k 失焦抬全部"; Check = "捕获开时按住某键，切到别的窗口 → 回到应用后设备无「按住的键」（P3-k）" },
     @{ Name = "投屏-P3-m 复制注入"; Check = "捕获开时在设备选中文字并按 Ctrl+Alt+C → 设备剪贴板收到选中内容（GetClipboard{copy_key=1}；P3-m）" },
     @{ Name = "投屏-P3-l mac 命令键"; Check = "（macOS）捕获开时按 Cmd+V → 与 Windows 的 Ctrl+V 同一路径，设备粘出本机剪贴板内容（isModKey；P3-l）" },
+    @{ Name = "投屏-P3-n 舞台焦点 Ctrl+V"; Check = "不开键盘捕获、焦点在舞台时本机复制一段文字 → 按 Ctrl+V → 设备输入框出现该文字且只出现一次（走 clipboard.paste；控制通道无 Key{keycode=V}；P3-n）" },
     # ── 投屏收尾 ────────────────────────────────────────────────────────
     @{ Name = "投屏-停止"; Check = "点「停止」→ 画面收起为空态、设备侧 scrcpy-server 退出；再点开始可重新出画" }
 )

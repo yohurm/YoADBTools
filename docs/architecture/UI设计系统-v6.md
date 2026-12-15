@@ -752,7 +752,8 @@ HarmonyOS 电脑/大屏补齐：`--yohu-layout-window-default-w/h: 1200×800`、
 
 ### 4.5 设置
 
-- 页壳不滚动；根节点 `YoPage role=settings`，`YoChrome` 钉在内容区顶部。分组卡片放进页面级 `YoScroller`；`YoPanel` 不裁切表单项。
+- **v3.90 变更（设置页分区导航）**：设置页不再是一整页长表单。根节点 `YoPage role=settings`，`YoChrome` 钉在内容区顶部；其下 `.yohu-settings__body` 两列 = 左 `SettingsNav`（7 区 × 偏好/模块/系统 3 组，`YoListItem role=button size=nav`，roving tabindex + `aria-current`）+ 右 `.yohu-settings__scroll` 单区 `SettingsPane`。页面只有一根 `YoScroller`（只滚右列）；一次只画一个分区。分区内按用途分 `YoSubheader` 小段（连接 / 鼠标 / 键盘与剪贴板、显示 / 采集 / 导出）。「立即生效」只在分区标题挂一颗 `ImmediateBadge`，行内只给延后生效的挂 `EffectBadge`（重启生效 / 下次采集生效 / 下次启动生效）。分区表唯一源 `settings-sections.ts`。窄窗（<840px）CSS 折成单列。
+- 页壳不滚动；分组卡片放进页面级 `YoScroller`；`YoPanel` 不裁切表单项。
 - 页眉与卡片左缘共用 `--yohu-layout-page-margin`（PC 40vp）；列宽帽 `--yohu-layout-settings-max` 920，超出居中留白。全屏适配是居中阅读列，禁止拉满 `grid-max`。
 - 表单项走 `YoFormRow`：主行左侧标题（标题 + 备注水平相邻，生效徽章进 `note` 槽）+ 其下副标题，右侧功能控件 hug 贴尾且不收缩；两列 `align-items: center`。依赖主项的内容是同一行的子项（`subTitle` 正文号二级字，前有思维导图式四分之一圆 + `sub`，`subOpen` 控制开闭，高度走 `YoCollapse`），禁止再拆成并列主行。命令库「指定命令组」是「命令库默认展开」的子项。行间不画分割线，分组靠卡片与间距。开关 / 数字 / 下拉 / 多选复选进右侧槽。路径框与「浏览」同一右簇、中间只有行内 gap，禁止把右槽 stretch 出空档。说明文字是副标题，禁止再独占下一行，禁止设置页自写一行 flex 或给 `YoTextField` 写 CSS width。
 - 文件位置项（ADB 路径 / 数据目录 / 默认导出路径）统一：`YoTextField width=control readOnly` 显示绝对路径 + 「浏览」；定宽 `--yohu-layout-settings-control-max`。空值显示 `system.info` 解析路径。禁止 `block` 套 hug 簇，禁止自绘第二套 control 皮。数字走 `YoTextField type=number`（左值右步进，槽宽 `--yohu-layout-settings-number-w`），下拉走 `YoSelect`。非法数字不在 View 吞掉，走 `settingsStore` → `settings.set` → domain。
