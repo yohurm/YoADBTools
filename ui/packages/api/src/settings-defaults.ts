@@ -40,6 +40,7 @@ export const APP_SETTINGS_DEFAULT: AppSettings = {
   mirror_right_click: "back",
   mirror_middle_click: "home",
   mirror_clipboard_sync: true,
+  mirror_shortcuts: true,
   terminal_prepend_adb: false,
   files_drop_into_folder: false,
   files_paste_conflict: "rename",

@@ -204,6 +204,13 @@ export const mirrorClipboardPaste = (serial: string) =>
 export const mirrorClipboardSend = (serial: string, text: string) =>
   invoke<{ chars: number; truncated: boolean }>("mirror.clipboard.send", { serial, text });
 
+/** v7 唯一粘贴入口：意图 → 壳 plan_paste → 执行。 */
+export const mirrorPaste = (serial: string, intent: import("./types").PasteIntent) =>
+  invoke<import("./types").MirrorPasteOutcome>("mirror.paste", { req: { serial, intent } });
+
+/** v7 剪贴板摘要（无正文）：菜单据此显示 Text/Files/Image 意图。 */
+export const mirrorClipboardPeek = () => invoke<import("./types").ClipSummary>("mirror.clipboard.peek");
+
 export const mirrorScreenshot = (req: MirrorScreenshotRequest) =>
   invoke<void>("mirror.screenshot", { req });
 

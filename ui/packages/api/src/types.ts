@@ -181,6 +181,8 @@ export interface AppSettings {
   mirror_middle_click: MirrorMiddleClick;
   /** 设备 → 本机文本剪贴板同步（默认开）。 */
   mirror_clipboard_sync: boolean;
+  /** 投屏编辑快捷键（Ctrl+Z/Y/A/C/X、Ctrl+Shift+Z…；舞台焦点态；默认开）。 */
+  mirror_shortcuts: boolean;
   terminal_prepend_adb: boolean;
   files_drop_into_folder: boolean;
   /** 粘贴落点已存在时的策略。两种都不覆盖。 */
@@ -223,6 +225,7 @@ export type SettingKey =
   | "mirror_right_click"
   | "mirror_middle_click"
   | "mirror_clipboard_sync"
+  | "mirror_shortcuts"
   | "terminal_prepend_adb"
   | "files_drop_into_folder"
   | "files_paste_conflict"
@@ -263,6 +266,7 @@ export const SETTING_KEYS = {
   mirror_right_click: "mirror_right_click",
   mirror_middle_click: "mirror_middle_click",
   mirror_clipboard_sync: "mirror_clipboard_sync",
+  mirror_shortcuts: "mirror_shortcuts",
   terminal_prepend_adb: "terminal_prepend_adb",
   files_drop_into_folder: "files_drop_into_folder",
   files_paste_conflict: "files_paste_conflict",
@@ -758,6 +762,41 @@ export interface MirrorInputBatch {
   /** UI 已知的会话世代；`0` 或与壳不符 → 整批丢弃。 */
   generation: number;
   events: MirrorInputEvent[];
+}
+
+/** v7：剪贴板内容种类（一个内容可以多种表示，`kinds` 不是互斥枚举）。 */
+export type ClipKind = "text" | "html" | "image" | "files" | "uri";
+
+/** v7：剪贴板摘要（无正文）——UI 只拿它决定菜单里显示哪些意图。 */
+export interface ClipSummary {
+  kinds: ClipKind[];
+  total_bytes: number;
+  file_count: number;
+  truncated: boolean;
+}
+
+/** v7：投屏粘贴意图。UI 只发意图，不发「先 A 再 B」。 */
+export type PasteIntent =
+  | "auto"
+  | "text"
+  | "files"
+  | "image"
+  | "paste_and_send"
+  | "clipboard_only";
+
+export interface MirrorPasteRequest {
+  serial: string;
+  intent: PasteIntent;
+}
+
+/** v7：`mirror.paste` 的结果（无正文）。`refusal` 是可解释的拒绝枚举。 */
+export interface MirrorPasteOutcome {
+  ok: boolean;
+  kind?: ClipKind;
+  chars: number;
+  truncated: boolean;
+  refusal?: "empty" | "control_off" | "no_route" | "too_large" | "no_file_stage" | "unsupported";
+  note?: string;
 }
 
 /** 舞台内容模式（壳 chrome 仍用）。文案与色值在壳 chrome，不进 layout。 */
