@@ -17,6 +17,8 @@ use yohu_protocol::scrcpy::CLIPBOARD_TEXT_MAX_LENGTH;
 use yohu_protocol::{
     android_key, android_meta, AppEvent, ClipboardDirection, MirrorControlMessage,
 };
+use yohu_domain::paste::{plan_paste, ClipContent, PasteContext, PasteStep};
+use yohu_protocol::{MirrorPasteOutcome, PasteIntent};
 
 use crate::clipboard::{self, ClipboardError};
 use crate::state::AppState;
@@ -213,6 +215,121 @@ pub async fn send(
         truncated,
     });
     Ok(PasteOutcome { chars, truncated })
+}
+
+/// v7 唯一粘贴入口：按 `PasteIntent` 跑 `plan_paste` 的纯函数计划。
+///
+/// 只做文本路线（DeviceClipboardText → ForwardCtrlV / PressEnter）。
+/// `StageFile` 步骤走 `files.push`（设备暂存区），**不冒充剪贴板**。
+pub async fn paste_intent(
+    app: &AppHandle,
+    state: &AppState,
+    serial: &str,
+    intent: PasteIntent,
+) -> Result<MirrorPasteOutcome, ClipboardError> {
+    let snapshot = crate::clipboard::read(app).await?;
+    let content = ClipContent::from_snapshot(&snapshot);
+    let control = state
+        .mirror
+        .session_rows()
+        .into_iter()
+        .any(|row| row.serial == serial && row.control);
+    let ctx = PasteContext { control, ..Default::default() };
+    let plan = match plan_paste(&content, &ctx, intent) {
+        Ok(plan) => plan,
+        Err(reason) => {
+            return Ok(MirrorPasteOutcome {
+                ok: false,
+                kind: None,
+                chars: 0,
+                truncated: false,
+                refusal: Some(reason.kind()),
+                note: None,
+            })
+        }
+    };
+
+    for step in plan.steps {
+        match step {
+            PasteStep::DeviceClipboardText { text } => {
+                state
+                    .mirror
+                    .inject(serial, MirrorControlMessage::SetClipboard { text, paste: false })
+                    .await
+                    .map_err(|_| ClipboardError::Host)?;
+            }
+            PasteStep::ForwardCtrlV => {
+                for down in [true, false] {
+                    state
+                        .mirror
+                        .inject(
+                            serial,
+                            MirrorControlMessage::Key {
+                                keycode: android_key::V,
+                                down,
+                                repeat: 0,
+                                meta_state: android_meta::CTRL,
+                            },
+                        )
+                        .await
+                        .map_err(|_| ClipboardError::Host)?;
+                }
+            }
+            PasteStep::PressEnter => {
+                for down in [true, false] {
+                    state
+                        .mirror
+                        .inject(
+                            serial,
+                            MirrorControlMessage::Key {
+                                keycode: android_key::ENTER,
+                                down,
+                                repeat: 0,
+                                meta_state: 0,
+                            },
+                        )
+                        .await
+                        .map_err(|_| ClipboardError::Host)?;
+                }
+            }
+            PasteStep::TypeAscii { text } => {
+                let generation = state
+                    .mirror
+                    .session_rows()
+                    .into_iter()
+                    .find(|row| row.serial == serial)
+                    .map(|row| row.generation)
+                    .unwrap_or(0);
+                state.present.input(serial, generation, vec![yohu_protocol::MirrorInputEvent::Text { text }]);
+            }
+            PasteStep::StageFile { source, dest } => {
+                let parent = dest.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_else(|| "/sdcard/Download".to_string());
+                let _ = state
+                    .mutator
+                    .mkdir(serial, &parent, tokio_util::sync::CancellationToken::new())
+                    .await;
+                crate::transfer_runs::spawn(
+                    app.clone(),
+                    yohu_protocol::TransferRequest {
+                        serial: serial.to_string(),
+                        local: source,
+                        remote: dest,
+                        expected_bytes: None,
+                    },
+                    yohu_protocol::Direction::Push,
+                );
+            }
+            PasteStep::RevealStaged { .. } => {}
+        }
+    }
+    Ok(MirrorPasteOutcome {
+        ok: true,
+        kind: Some(plan.kind),
+        chars: plan.chars,
+        truncated: plan.truncated,
+        refusal: None,
+        note: if plan.notes.is_empty() { None } else { Some(plan.notes.join(",")) },
+    })
 }
 
 #[cfg(test)]

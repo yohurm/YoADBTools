@@ -5,8 +5,8 @@ use tauri::State;
 use crate::commands::{ipc_mirror, ipc_present, ipc_session};
 use crate::state::AppState;
 use yohu_protocol::{
-    IpcError, MirrorInputBatch, MirrorLayout, MirrorScreenshotRequest, MirrorSessionSnapshot,
-    MirrorStart, MirrorStartRequest,
+    ClipSummary, IpcError, MirrorInputBatch, MirrorLayout, MirrorPasteOutcome, MirrorPasteRequest,
+    MirrorScreenshotRequest, MirrorSessionSnapshot, MirrorStart, MirrorStartRequest,
 };
 
 #[tauri::command(rename = "mirror.start")]
@@ -99,6 +99,28 @@ pub async fn mirror_clipboard_send(
     crate::mirror_clipboard::send(&state, &serial, &text)
         .await
         .map_err(crate::ipc_map::ipc_clipboard)
+}
+
+/// v7 唯一粘贴入口：意图（Auto / Text / Files / Image / PasteAndSend / ClipboardOnly）。
+#[tauri::command(rename = "mirror.paste")]
+pub async fn mirror_paste(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    req: MirrorPasteRequest,
+) -> Result<MirrorPasteOutcome, IpcError> {
+    state.require_online(&req.serial).map_err(ipc_session)?;
+    crate::mirror_clipboard::paste_intent(&app, &state, &req.serial, req.intent)
+        .await
+        .map_err(crate::ipc_map::ipc_clipboard)
+}
+
+/// 剪贴板摘要（无正文）：菜单据此显示 `Text` / `Files` / `Image` 意图。
+#[tauri::command(rename = "mirror.clipboard.peek")]
+pub async fn mirror_clipboard_peek(app: tauri::AppHandle) -> Result<ClipSummary, IpcError> {
+    let snapshot = crate::clipboard::read(&app)
+        .await
+        .map_err(crate::ipc_map::ipc_clipboard)?;
+    Ok(yohu_domain::paste::ClipContent::from_snapshot(&snapshot).summary())
 }
 
 #[tauri::command(rename = "mirror.present.setActive")]

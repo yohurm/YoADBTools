@@ -413,6 +413,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::task::task_list,
             commands::mirror::mirror_clipboard_paste,
             commands::mirror::mirror_clipboard_send,
+            commands::mirror::mirror_paste,
+            commands::mirror::mirror_clipboard_peek,
             commands::mirror::mirror_screenshot,
             commands::mirror::mirror_openh264_status,
             commands::mirror::mirror_openh264_acquire,
