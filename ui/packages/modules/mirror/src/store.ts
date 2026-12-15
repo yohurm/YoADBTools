@@ -16,6 +16,7 @@ import {
   mirrorCloseControl,
   mirrorClipboardPaste,
   mirrorClipboardSend,
+  mirrorPaste,
   mirrorInput,
   mirrorLayout,
   mirrorSession,
@@ -31,6 +32,7 @@ import {
   type AppSettings,
   type MirrorInputEvent,
   type MirrorProtocol,
+  type PasteIntent,
   type PresentBindState,
   type MirrorSessionSnapshot,
   type MirrorSessionState,
@@ -468,6 +470,14 @@ export function createMirrorStore() {
     await mirrorClipboardPaste(serial);
   }
 
+  /** v7 唯一粘贴入口：意图 → 壳 plan_paste → 执行（Auto/Text/Files/Image/PasteAndSend/ClipboardOnly）。 */
+  async function pasteWithIntent(intent: PasteIntent): Promise<void> {
+    const serial = mirrorPointerTarget(state);
+    if (!serial || readOnlyNow() || !state.control) return;
+    const outcome = await mirrorPaste(serial, intent);
+    if (!outcome.ok) throw new Error(outcome.refusal ?? "paste refused");
+  }
+
   /**
    * 指定文本 → 设备：粘贴一次。门控同输入。
    *
@@ -690,6 +700,7 @@ export function createMirrorStore() {
     stop,
     sendInput,
     pasteToDevice,
+    pasteWithIntent,
     sendTextToDevice,
     bindClipboardToast,
     setReadOnly,

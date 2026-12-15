@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   mirrorLayout: vi.fn(),
   mirrorSession: vi.fn(),
   mirrorClipboardPaste: vi.fn(),
+  mirrorPaste: vi.fn(),
   mirrorScreenshot: vi.fn(),
   deviceSetNightMode: vi.fn(),
   settingsSet: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock("@yohu/api", async (importOriginal) => {
   mirrorLayout: (...a: unknown[]) => mocks.mirrorLayout(...a),
   mirrorSession: (...a: unknown[]) => mocks.mirrorSession(...a),
   mirrorClipboardPaste: (...a: unknown[]) => mocks.mirrorClipboardPaste(...a),
+  mirrorPaste: (...a: unknown[]) => mocks.mirrorPaste(...a),
   mirrorScreenshot: (...a: unknown[]) => mocks.mirrorScreenshot(...a),
   deviceSetNightMode: (...a: unknown[]) => mocks.deviceSetNightMode(...a),
   settingsSet: (...a: unknown[]) => mocks.settingsSet(...a),
@@ -99,6 +101,8 @@ describe("mirror store", () => {
     mocks.mirrorSession.mockResolvedValue([]);
     mocks.mirrorClipboardPaste.mockReset();
     mocks.mirrorClipboardPaste.mockResolvedValue({ chars: 0, truncated: false });
+    mocks.mirrorPaste.mockReset();
+    mocks.mirrorPaste.mockResolvedValue({ ok: true, chars: 0, truncated: false });
     mocks.mirrorScreenshot.mockReset();
     mocks.deviceSetNightMode.mockReset();
     mocks.settingsSet.mockReset();
@@ -821,13 +825,13 @@ describe("当前只读", () => {
     expect(times(source, "!state." + "readOnly")).toBe(0);
     expect(times(source, "function readOnlyNow")).toBe(1);
     expect(times(source, "export function readOnlyNow")).toBe(0);
-    expect(times(source, "readOnlyNow()")).toBe(6);
+    expect(times(source, "readOnlyNow()")).toBe(7);
     expect(times(source, "function startWantsControl")).toBe(1);
     expect(times(source, "export function startWantsControl")).toBe(0);
     expect(times(source, "startWantsControl()")).toBe(3);
     expect(times(source, "!readOnlyNow()")).toBe(1);
-    // sendInput / pasteToDevice / sendTextToDevice 共用同一条门控表达式（唯一判据）。
-    expect(times(source, "|| readOnlyNow() || " + "!state.control")).toBe(3);
+    // sendInput / pasteToDevice / pasteWithIntent / sendTextToDevice 共用同一条门控表达式（唯一判据）。
+    expect(times(source, "|| readOnlyNow() || " + "!state.control")).toBe(4);
   });
 });
 

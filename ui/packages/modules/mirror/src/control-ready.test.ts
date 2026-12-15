@@ -308,14 +308,14 @@ describe("会话设置推进", () => {
 });
 
 describe("指针离开", () => {
-  it("取消和离开都报离开，按下移动抬起各走各的入口", () => {
+  it("取消/离开/丢失捕获只抬指针，不改键盘归属", () => {
     const view = sourceOf("MirrorView.tsx");
-    // 离开：失焦 + 抬全部（一条 cancel 事件）。
+    // 离开：只抬指针（一条 cancel 事件）——不得改键盘归属（ADR-v6-054）。
     expect(times(view, "function reportPointerLeave")).toBe(1);
     expect(times(view, "export function reportPointerLeave")).toBe(0);
     // 取消 / 离开 / 丢失捕获三个入口都抬全部（§9 表）。
     expect(times(view, "={reportPointerLeave}")).toBe(3);
-    expect(view).toContain("focus.blur()");
+    expect(view).not.toContain("focus.blur()");
     // 按下 / 移动 / 抬起各自一个具名入口，语义由 `input/attach` 的 `pointerEvent` 组。
     expect(times(view, "onStagePointerDown")).toBe(2);
     expect(times(view, "onStagePointerUp")).toBe(2);
@@ -427,5 +427,23 @@ describe("操作栏图标尺寸", () => {
     expect(times(view, "export function opsIconSize")).toBe(0);
     expect(times(view, "opsIconSize()")).toBe(3);
     expect(view).toContain("padding=" + "\"md\"");
+  });
+});
+
+describe("键盘归属按焦点态", () => {
+  it("绑定门控问焦点态（bindingApplies）；stage 取自 document.activeElement，不由指针事件写", () => {
+    const view = sourceOf("MirrorView.tsx");
+    // §7.1 三级表：stage 只放行 Ctrl+V，所以门控必须问焦点态 + 绑定表资格。
+    expect(view).toContain("const mode = mirrorFocusMode(stageFocusedNow(), capturing());");
+    expect(view).toContain("bindingApplies(b, mode)");
+    expect(view).toContain("stageHasFocus(document.activeElement, avail ?? null)");
+    // 旧写法 `if (focus.capturing) { for (const b of MIRROR_BINDINGS)` 让 stage 态没有语义。
+    expect(view).not.toContain("if (focus.capturing) {\n      for (const b of MIRROR_BINDINGS)");
+    // 指针事件不得再把键盘归属写掉（lostpointercapture 每次点击都发）。
+    expect(view).not.toContain("focus.focusStage()");
+    expect(view).not.toContain("focus.setCapture(");
+    // 「投屏快捷键」设置开（mirror_shortcuts，默认开）才在舞台焦点态转发编辑类 chord。
+    expect(view).toContain("props.settings.mirror_shortcuts");
+    expect(view).toContain("mirrorShortcutMatches(event)");
   });
 });

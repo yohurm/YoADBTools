@@ -43,9 +43,9 @@ import {
 import { mirrorControlReady, mirrorHoleCopy, mirrorPictureReady, mirrorPlaybackReady, mirrorSetupEnabled } from "./control-ready";
 import { mirrorStore, type MirrorPhase } from "./store";
 import { buttonOf, mirrorPointerCaptures, mirrorPointerReleases, pointerEvent } from "./input/attach";
-import { MIRROR_BINDINGS } from "./input/bindings";
+import { bindingApplies, MIRROR_BINDINGS, mirrorShortcutMatches } from "./input/bindings";
 import { classifyText } from "./input/classify";
-import { FocusState } from "./input/focus";
+import { mirrorFocusMode, stageHasFocus } from "./input/focus";
 import { InputPump } from "./input/pump";
 import { TextBuffer, TEXT_FLUSH_IDLE_MS } from "./input/text";
 import { wheelUnits } from "./input/wheel";
@@ -234,11 +234,20 @@ export function MirrorView(props: DeviceSession) {
 
   // 输入状态机（UI 侧）：队列 + 焦点 + IME 缓冲。语义事件由壳翻译成控制字节。
   const pump = new InputPump();
-  const focus = new FocusState();
   const textBuf = new TextBuffer();
   const [capturing, setCapturing] = createSignal(false);
   let inputRaf = 0;
   let idleTimer = 0;
+
+  /** 键盘归属的 stage 半：唯一真源是 document.activeElement（在舞台 / 其 IME sink 内）。 */
+  function stageFocusedNow(): boolean {
+    return stageHasFocus(document.activeElement, avail ?? null);
+  }
+
+  /** 「投屏快捷键」设置（`mirror_shortcuts`）：舞台焦点态把整组编辑快捷键转发给设备。 */
+  function shortcutsEnabled(): boolean {
+    return props.settings.mirror_shortcuts;
+  }
 
   function flushBatch(): void {
     const events = pump.takeBatch();
@@ -271,7 +280,6 @@ export function MirrorView(props: DeviceSession) {
     if (!(target instanceof HTMLElement)) return;
     const button = buttonOf(event.button);
     if (!button) return;
-    focus.focusStage();
     // 舞台收键盘：拖出舞台仍收 move/up，且不因聚焦而滚动页面。
     target.focus({ preventScroll: true });
     if (mirrorPointerCaptures("down")) target.setPointerCapture(event.pointerId);
@@ -323,13 +331,13 @@ export function MirrorView(props: DeviceSession) {
       control: canControl(),
       pictureReady: mirrorPictureReady(mirrorStore.state),
       playbackReady: !playbackLocked(),
-      keyboardCapture: focus.capturing,
+      keyboardCapture: capturing(),
       back: () => void sendDeviceKey("back"),
       home: () => void sendDeviceKey("home"),
       appSwitch: () => void sendDeviceKey("app_switch"),
       copy: () => void sendDeviceCommand({ kind: "clipboard_copy" }),
       cut: () => void sendDeviceCommand({ kind: "clipboard_cut" }),
-      paste: () => void mirrorStore.pasteToDevice().catch((e) => showFailure(caughtText(e))),
+      paste: () => void mirrorStore.pasteWithIntent("auto").catch((e) => showFailure(caughtText(e))),
       screenshot: () => void takeScreenshot(),
       fullscreen: () => mirrorStore.setFullscreen(!fullscreenOn()),
       toggleKeyboard: () => toggleKeyboardCapture(),
@@ -339,14 +347,15 @@ export function MirrorView(props: DeviceSession) {
 
   function toggleKeyboardCapture(): void {
     if (controlLocked()) return;
-    const on = !focus.capturing;
-    focus.setCapture(on);
-    setCapturing(focus.capturing);
+    const on = !capturing();
+    setCapturing(on);
     // 进入捕获聚焦可编辑 sink；退出清空。
     if (on) {
       sink?.focus();
     } else {
       sink?.blur();
+      // 退回舞台焦点：DOM 焦点还回 avail（键盘归属从 activeElement 推出）。
+      avail?.focus({ preventScroll: true });
       const pt = { x: 0, y: 0 };
       enqueue([pointerEvent("cancel", "primary", pt.x, pt.y, false)]);
     }
@@ -357,7 +366,7 @@ export function MirrorView(props: DeviceSession) {
   function onStageKeyDown(event: KeyboardEvent): void {
     // Esc：先关捕获，无捕获则退全屏。
     if (dismissKey(event.key)) {
-      if (focus.capturing) {
+      if (capturing()) {
         event.preventDefault();
         toggleKeyboardCapture();
         return;
@@ -368,18 +377,20 @@ export function MirrorView(props: DeviceSession) {
       }
       return;
     }
-    // 绑定表（组件库 matchesChord）：粘贴 / 复制 / 剪切。
-    // **只在捕获开启时生效**：捕获关闭时舞台只是「可点」，键盘归工作台
+    // 绑定表按焦点态生效（§7.1 三级表，唯一判据 bindingApplies）：
+    // 舞台焦点只有 Ctrl+V 归设备；捕获开时整张表生效；其余一律不拦截
     // （Ctrl+T / Ctrl+W 等必须能穿过去，P3-i）。
-    if (focus.capturing) {
+    const mode = mirrorFocusMode(stageFocusedNow(), capturing());
+    if (mode !== "none") {
       for (const b of MIRROR_BINDINGS) {
         if (b.action === "escape") continue;
+        if (!bindingApplies(b, mode)) continue;
         if (!matchesChord(event, b.chord)) continue;
         event.preventDefault();
         event.stopPropagation();
         switch (b.action) {
           case "paste":
-            void mirrorStore.pasteToDevice().catch((e) => showFailure(caughtText(e)));
+            void mirrorStore.pasteWithIntent("auto").catch((e) => showFailure(caughtText(e)));
             return;
           case "copy":
             void sendDeviceCommand({ kind: "clipboard_copy" });
@@ -388,13 +399,25 @@ export function MirrorView(props: DeviceSession) {
             void sendDeviceCommand({ kind: "clipboard_cut" });
             return;
           case "injectPaste":
-            void mirrorStore.pasteToDevice().catch((e) => showFailure(caughtText(e)));
+            void mirrorStore.pasteWithIntent("auto").catch((e) => showFailure(caughtText(e)));
             return;
         }
       }
     }
+    // 「投屏快捷键」设置开：舞台焦点态把编辑类 chord 作为 Key{metaState} 转发给设备
+    // （撤销/重做/全选/复制/剪切/按词移动/选区）。Ctrl+V 走上方的 paste 语义。
+    if (mode === "stage" && shortcutsEnabled() && mirrorShortcutMatches(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const meta = { ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey };
+      enqueue([
+        { kind: "key", code: event.code, down: true, repeat: event.repeat, meta },
+        { kind: "key", code: event.code, down: false, repeat: false, meta },
+      ]);
+      return;
+    }
     // 捕获中：除 Esc 外全部进设备（含修饰键 metaState）。
-    if (!focus.capturing) return;
+    if (!capturing()) return;
     if (event.isComposing) {
       // 组合期不发 Key；文本由 composition 事件收集。
       return;
@@ -412,7 +435,7 @@ export function MirrorView(props: DeviceSession) {
   }
 
   function onStageKeyUp(event: KeyboardEvent): void {
-    if (!focus.capturing) return;
+    if (!capturing()) return;
     if (event.isComposing) return;
     event.preventDefault();
     enqueue([
@@ -427,27 +450,27 @@ export function MirrorView(props: DeviceSession) {
   }
 
   function onCompositionStart(): void {
-    if (!focus.capturing) return;
+    if (!capturing()) return;
     textBuf.begin();
     cancelIdleFlush();
   }
 
   function onCompositionUpdate(event: CompositionEvent): void {
-    if (!focus.capturing) return;
+    if (!capturing()) return;
     textBuf.update(event.data);
     // 组合期不产出，但仍续命空闲计时：若浏览器不发 compositionend，flush 也不该抢跑。
     cancelIdleFlush();
   }
 
   function onCompositionEnd(event: CompositionEvent): void {
-    if (!focus.capturing) return;
+    if (!capturing()) return;
     cancelIdleFlush();
     emitText(textBuf.end(event.data));
   }
 
   /** 普通键入（非组合）：进缓冲并立即产出。 */
   function onSinkInput(event: InputEvent): void {
-    if (!focus.capturing) return;
+    if (!capturing()) return;
     // 组合期的 input 由 composition* 事件覆盖，这里跳过。
     if (event.isComposing) return;
     const data = event.data;
@@ -503,7 +526,6 @@ export function MirrorView(props: DeviceSession) {
     textBuf.begin();
     textBuf.end("");
     if (capturing()) toggleKeyboardCapture();
-    else focus.blur();
     cancelPointers();
     pump.clear();
   }
@@ -547,8 +569,23 @@ export function MirrorView(props: DeviceSession) {
   });
 
   function reportPointerLeave(): void {
-    focus.blur();
     cancelPointers();
+  }
+
+  /** DOM 焦点真的离开舞台才关捕获；舞台内的 IME sink / 同页按钮不算（按钮自己的点击要生效）。 */
+  function onStageFocusOut(event: FocusEvent): void {
+    const next = event.relatedTarget;
+    if (next instanceof Node) {
+      if (avail?.contains(next)) return;
+      if (next instanceof Element && avail?.closest(".yohu-mirror")?.contains(next)) return;
+    }
+    if (!capturing()) return;
+    setCapturing(false);
+    cancelIdleFlush();
+    textBuf.begin();
+    textBuf.end("");
+    cancelPointers();
+    pump.clear();
   }
 
   createEffect(() => {
@@ -805,6 +842,7 @@ export function MirrorView(props: DeviceSession) {
             onContextMenu={onStageContextMenu}
             onKeyDown={onStageKeyDown}
             onKeyUp={onStageKeyUp}
+            onFocusOut={onStageFocusOut}
           >
             {/* 可编辑 sink：捕获开启时承接 IME composition 事件（非可编辑元素的 composition 行为不可依赖）。 */}
             <div

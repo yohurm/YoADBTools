@@ -1,44 +1,23 @@
 /**
- * 键盘捕获 / 焦点状态（纯状态，无 DOM）。
+ * 键盘归属（ADR-v6-052 §7.1 三级表）的推导——**没有私有状态机**。
  *
- * 三级（ADR-v6-052 §7.1）：
- * - `none`：无焦点，全归工作台。
- * - `stage`：舞台焦点，仅命令修饰键 + V 归设备（由绑定表判）。
- * - `capture`：键盘捕获，除 `Esc` 外全部进设备。
+ * 真源只有两个：
+ * - `document.activeElement` 是否在舞台里（`stageHasFocus`）→ `stage`；
+ * - 页眉「键盘」开关的显式闩 → `capture`。
+ * 二者合起来由 `mirrorFocusMode` 推出三级。**指针事件不写键盘归属**：
+ * 指针捕获 / `lostpointercapture` / `pointerleave` 只处理指针（`reportPointerLeave`
+ * 只发 Cancel），不能碰焦点态——这条是 2026-12-15 的根因（ADR-v6-054）。
  */
 
 export type MirrorFocusMode = "none" | "stage" | "capture";
 
-export class FocusState {
-  private mode: MirrorFocusMode = "none";
+/** 焦点在舞台（含舞台内的 IME sink）里吗。`document.activeElement` 是唯一真源。 */
+export function stageHasFocus(active: Element | null, stage: Element | null): boolean {
+  return stage !== null && active !== null && stage.contains(active);
+}
 
-  get current(): MirrorFocusMode {
-    return this.mode;
-  }
-
-  /** 点击舞台进入 `stage`。 */
-  focusStage(): void {
-    if (this.mode !== "capture") this.mode = "stage";
-  }
-
-  /** 焦点离开舞台：退回 `none`。 */
-  blur(): void {
-    this.mode = "none";
-  }
-
-  /** 开关捕获。开捕获要求已在舞台焦点。 */
-  setCapture(on: boolean): boolean {
-    if (on) {
-      if (this.mode === "none") return false;
-      this.mode = "capture";
-      return true;
-    }
-    this.mode = "stage";
-    return true;
-  }
-
-  /** 捕获中。此时按键默认进设备。 */
-  get capturing(): boolean {
-    return this.mode === "capture";
-  }
+/** 三级推导：`capture` 是舞台内的显式闩；否则 DOM 焦点在舞台里即 `stage`。 */
+export function mirrorFocusMode(stageFocused: boolean, capturing: boolean): MirrorFocusMode {
+  if (capturing && stageFocused) return "capture";
+  return stageFocused ? "stage" : "none";
 }

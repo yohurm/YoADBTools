@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { matchesChord } from "@yohu/ui";
 
-import { MIRROR_BINDINGS } from "./bindings";
+import { bindingApplies, MIRROR_BINDINGS, MIRROR_SHORTCUT_CHORDS, mirrorShortcutMatches } from "./bindings";
 
 /**
- * P3-i / P3-l / P3-m 的**语义层**断言。
+ * P3-i / P3-l / P3-m / P3-n 的**语义层**断言。
  *
- * `MirrorView` 里「绑定表只在捕获开启时生效」是一条门控，结构断言在
- * `control-ready.test.ts`；这里断言绑定表本身与 `matchesChord` 的组合，
- * 保证命令修饰键（mac 的 Cmd）与 `Ctrl+Alt` 偏离都被正确识别。
+ * `MirrorView` 里的焦点态门控（`bindingApplies(binding, focus.current)`）在
+ * `control-ready.test.ts` 钉结构；这里断言绑定表本身、焦点态资格与 `matchesChord`
+ * 的组合，保证命令修饰键（mac 的 Cmd）与 `Ctrl+Alt` 偏离都被正确识别。
  */
 
 function keyEvent(init: KeyboardEventInit & { key: string; code?: string }): KeyboardEvent {
@@ -71,5 +71,63 @@ describe("绑定表 × matchesChord", () => {
       expect(seen.has(sig), `重复 chord: ${sig}`).toBe(false);
       seen.add(sig);
     }
+  });
+});
+
+/**
+ * §7.1 三级捕获表的「焦点态资格」是绑定表的一部分。
+ * 舞台焦点（未开键盘捕获）只放行 Ctrl+V——否则要么 Ctrl+V 不生效（本次缺陷），
+ * 要么把 Ctrl+Alt+C 等捕获专用键也放给了舞台焦点。
+ */
+describe("焦点态资格（§7.1 三级表）", () => {
+  function actionsIn(mode: "stage" | "capture" | "none"): string[] {
+    return MIRROR_BINDINGS.filter((b) => b.action !== "escape" && bindingApplies(b, mode)).map(
+      (b) => b.action,
+    );
+  }
+
+  it("舞台焦点只有 Ctrl+V 归设备", () => {
+    expect(actionsIn("stage")).toEqual(["paste"]);
+  });
+
+  it("键盘捕获整张表生效", () => {
+    expect(actionsIn("capture")).toEqual(["paste", "copy", "cut", "injectPaste"]);
+  });
+
+  it("无焦点全部让给工作台", () => {
+    expect(actionsIn("none")).toEqual([]);
+    for (const b of MIRROR_BINDINGS) expect(bindingApplies(b, "none")).toBe(false);
+  });
+
+  it("每条绑定都显式声明至少一个焦点态，且不含 none", () => {
+    for (const b of MIRROR_BINDINGS) {
+      expect(b.modes.length).toBeGreaterThan(0);
+      expect(b.modes).not.toContain("none");
+    }
+  });
+});
+
+describe("投屏快捷键（mirror_shortcuts 设置）", () => {
+  it("Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / Ctrl+A / Ctrl+C / Ctrl+X 都是编辑类快捷键", () => {
+    for (const chord of [
+      { key: "z", ctrlKey: true },
+      { key: "y", ctrlKey: true },
+      { key: "z", ctrlKey: true, shiftKey: true },
+      { key: "a", ctrlKey: true },
+      { key: "c", ctrlKey: true },
+      { key: "x", ctrlKey: true },
+    ]) {
+      expect(mirrorShortcutMatches(new KeyboardEvent("keydown", chord))).toBe(true);
+    }
+    expect(mirrorShortcutMatches(new KeyboardEvent("keydown", { key: "z" }))).toBe(false);
+    expect(mirrorShortcutMatches(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, altKey: true }))).toBe(false);
+  });
+
+  it("编辑快捷键表不与 MIRROR_BINDINGS 撞 chord（Ctrl+V 只能归 paste）", () => {
+    const sig = (c: { key: string; ctrl?: boolean; shift?: boolean; alt?: boolean }) =>
+      `${c.key}|${Boolean(c.ctrl)}|${Boolean(c.shift)}|${Boolean(c.alt)}`;
+    const taken = new Set(MIRROR_BINDINGS.map((b) => sig(b.chord)));
+    for (const chord of MIRROR_SHORTCUT_CHORDS) expect(taken.has(sig(chord))).toBe(false);
+    expect(MIRROR_SHORTCUT_CHORDS.some((c) => c.key === "v" && c.ctrl)).toBe(false);
   });
 });
