@@ -228,6 +228,71 @@ pub struct MirrorInputBatch {
 /// `mirror.input` 单包事件数上限。
 pub const INPUT_BATCH_MAX: usize = 32;
 
+/// 剪贴板内容种类（v7：一个内容可以有多种表示，`kinds` 是位集合语义，不做互斥）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipKind {
+    Text,
+    Html,
+    Image,
+    Files,
+    Uri,
+}
+
+/// 剪贴板内容摘要（**无正文**）：给 UI 决定菜单可选项。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipSummary {
+    pub kinds: Vec<ClipKind>,
+    pub total_bytes: u64,
+    pub file_count: u32,
+    pub truncated: bool,
+}
+
+/// 投屏粘贴意图（v7）：UI 只发意图，不发「先做 A 再做 B」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PasteIntent {
+    Auto,
+    Text,
+    Files,
+    Image,
+    PasteAndSend,
+    ClipboardOnly,
+}
+
+/// `mirror.paste` 请求（v7 唯一粘贴入口）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirrorPasteRequest {
+    pub serial: String,
+    pub intent: PasteIntent,
+}
+
+/// 粘贴被拒绝的枚举（可解释失败，不是「没反应」）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PasteRefusalKind {
+    Empty,
+    ControlOff,
+    NoRoute,
+    TooLarge,
+    NoFileStage,
+    Unsupported,
+}
+
+/// `mirror.paste` 的结果（无正文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirrorPasteOutcome {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ClipKind>,
+    pub chars: u32,
+    pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<PasteRefusalKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
 /// 壳内呈现绑定。与会话 `Live` 并列，不进 `yohu-mirror`。
 /// 没有原生表面时 `Failed` 才让 WebView 画舞台文案。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

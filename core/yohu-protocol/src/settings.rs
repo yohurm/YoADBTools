@@ -152,6 +152,9 @@ pub struct AppSettings {
     /// 设备 → 本机文本剪贴板同步（ADR-v6-052）。立即生效；默认开。
     #[serde(default = "crate::default_true")]
     pub mirror_clipboard_sync: bool,
+    /// 投屏编辑快捷键（Ctrl+Z/Y/A/C/X、Ctrl+Shift+Z…；舞台焦点态）。立即生效；默认开。
+    #[serde(default = "crate::default_true")]
+    pub mirror_shortcuts: bool,
     /// 终端输入默认在命令前加上 `adb`。立即生效；默认关。
     #[serde(default)]
     pub terminal_prepend_adb: bool,
@@ -306,6 +309,7 @@ impl Default for AppSettings {
             mirror_right_click: MirrorRightClick::default(),
             mirror_middle_click: MirrorMiddleClick::default(),
             mirror_clipboard_sync: crate::default_true(),
+            mirror_shortcuts: crate::default_true(),
             terminal_prepend_adb: false,
             files_drop_into_folder: false,
             files_paste_conflict: PasteConflict::default(),
@@ -341,6 +345,7 @@ pub enum SettingKey {
     MirrorRightClick,
     MirrorMiddleClick,
     MirrorClipboardSync,
+    MirrorShortcuts,
     TerminalPrependAdb,
     FilesDropIntoFolder,
     FilesPasteConflict,
@@ -374,6 +379,7 @@ impl SettingKey {
             SettingKey::MirrorRightClick => "mirror_right_click",
             SettingKey::MirrorMiddleClick => "mirror_middle_click",
             SettingKey::MirrorClipboardSync => "mirror_clipboard_sync",
+            SettingKey::MirrorShortcuts => "mirror_shortcuts",
             SettingKey::TerminalPrependAdb => "terminal_prepend_adb",
             SettingKey::FilesDropIntoFolder => "files_drop_into_folder",
             SettingKey::FilesPasteConflict => "files_paste_conflict",
@@ -409,6 +415,7 @@ mod tests {
         assert_eq!(s.mirror_right_click, MirrorRightClick::Back);
         assert_eq!(s.mirror_middle_click, MirrorMiddleClick::Home);
         assert!(s.mirror_clipboard_sync);
+        assert!(s.mirror_shortcuts);
         assert!(!s.terminal_prepend_adb);
         assert!(!s.files_drop_into_folder);
         assert_eq!(s.files_paste_conflict, PasteConflict::Rename);
@@ -506,6 +513,7 @@ mod tests {
             SettingKey::MirrorRightClick,
             SettingKey::MirrorMiddleClick,
             SettingKey::MirrorClipboardSync,
+            SettingKey::MirrorShortcuts,
             SettingKey::TerminalPrependAdb,
             SettingKey::FilesDropIntoFolder,
             SettingKey::FilesPasteConflict,
