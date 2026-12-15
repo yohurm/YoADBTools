@@ -25,6 +25,9 @@ jobs:
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      - name: 开发构建磁盘预算（ADR-v6-053）
+        run: node scripts/check-cargo-profile.mjs
+
       - name: Rust 缓存
         uses: swatinem/rust-cache@v2
 
@@ -86,6 +89,9 @@ jobs:
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      - name: 开发构建磁盘预算（ADR-v6-053）
+        run: node scripts/check-cargo-profile.mjs
+
       - name: Rust 缓存
         uses: swatinem/rust-cache@v2
 
@@ -144,6 +150,9 @@ jobs:
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      - name: 开发构建磁盘预算（ADR-v6-053）
+        run: node scripts/check-cargo-profile.mjs
+
       - name: Rust 缓存
         uses: swatinem/rust-cache@v2
 
@@ -200,6 +209,9 @@ jobs:
 
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
+
+      - name: 开发构建磁盘预算（ADR-v6-053）
+        run: node scripts/check-cargo-profile.mjs
 
       - name: Rust 缓存
         uses: swatinem/rust-cache@v2
@@ -269,6 +281,9 @@ jobs:
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      - name: 开发构建磁盘预算（ADR-v6-053）
+        run: node scripts/check-cargo-profile.mjs
+
       - name: Rust 缓存
         uses: swatinem/rust-cache@v2
 
@@ -337,6 +352,9 @@ jobs:
 
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
+
+      - name: 开发构建磁盘预算（ADR-v6-053）
+        run: node scripts/check-cargo-profile.mjs
 
       - name: Rust 缓存
         uses: swatinem/rust-cache@v2

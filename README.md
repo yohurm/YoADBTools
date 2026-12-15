@@ -91,6 +91,8 @@ pnpm -C ui test
 pnpm -C ui build
 ```
 
+开发/测试构建的磁盘预算见 [ADR-v6-053](docs/architecture/adr/ADR-v6-053.md)：根 `Cargo.toml` 的 dev profile 已收紧（依赖无调试信息、工作区 crate 只留行表、无增量），`target/debug` 不再涨到几十 GB；`scripts/check-cargo-profile.mjs` 在 CI 钉住。
+
 ### 运行与打包
 
 ```bash

@@ -29,6 +29,21 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# 开发/测试构建的磁盘预算（ADR-v6-053）。
+# 默认 dev profile 是 debug = 2（全量调试信息）+ incremental = true：本工作区
+# 503 个依赖包、15 个 crate 的单测/集成测试目标各自带全量调试信息，
+# target/debug 会长到几十 GB。三条共同收紧：
+#   - 依赖不带调试信息（占大头）        [profile.dev.package."*"] debug = false
+#   - 本工作区 crate 只留行表（backtrace 仍有文件:行）  debug = "line-tables-only"
+#   - 关增量（target/debug/incremental 是重复存中间产物的第二份）
+# 不要删这三行；要改回默认请先量 target/debug。
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
