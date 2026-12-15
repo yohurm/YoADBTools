@@ -1,11 +1,76 @@
 /* 设置页产品皮。页壳走 YoPage role=settings（page-margin + settings-max 居中）。
+ * 版式：左侧分区导航（SettingsNav）＋ 右侧当前分区。一次只画一个分区。
  * 表单项排布走 YoFormRow（右槽 hug 贴尾）；数字走 YoTextField type=number（左值右步进）。
  * 路径槽宽走 YoTextField width=control，禁止本页再套一层。 */
 
-.yohu-settings__stack {
+.yohu-settings__body {
+  display: grid;
+  grid-template-columns: var(--yohu-layout-shell-nav) minmax(0, 1fr);
+  gap: var(--yohu-layout-page-gap);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.yohu-settings__nav {
   display: flex;
   flex-direction: column;
-  gap: var(--yohu-space-lg);
+  gap: var(--yohu-space-md);
+  min-height: 0;
+  padding-top: var(--yohu-space-2xs);
+}
+
+.yohu-settings__nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--yohu-space-2xs);
+}
+
+.yohu-settings__nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--yohu-space-2xs);
+}
+
+.yohu-settings__nav-list > li {
+  display: flex;
+  min-width: 0;
+}
+
+.yohu-settings__scroll {
+  min-width: 0;
+  min-height: 0;
+}
+
+.yohu-settings__pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--yohu-space-xs);
+  padding-bottom: var(--yohu-space-lg);
+}
+
+.yohu-settings__section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-sm);
+}
+
+.yohu-settings__section-title {
+  margin: 0;
+  font-size: var(--yohu-font-title);
+  font-weight: var(--yohu-font-weight-semibold);
+  color: var(--yohu-fg);
+}
+
+@media (max-width: 840px) {
+  .yohu-settings__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .yohu-settings__nav {
+    flex-direction: row;
+  }
 }
 
 .yohu-settings__checks {

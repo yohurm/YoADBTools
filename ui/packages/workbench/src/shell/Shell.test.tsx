@@ -709,22 +709,31 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
     await settingsStore.load();
   });
 
+  /** 设置页是分区导航 + 单区内容：切到某一区再断言。 */
+  function gotoSection(name: string): void {
+    fireEvent.click(screen.getByRole("button", { name }));
+  }
+
   it("生效说明徽章齐备（立即/重启/下次采集）", () => {
     render(() => <SettingsView />);
     expect(screen.getAllByText("立即生效").length).toBeGreaterThan(0);
+    gotoSection("工具链");
     expect(screen.getAllByText("重启生效").length).toBeGreaterThan(0);
+    gotoSection("日志分析");
     expect(screen.getAllByText("下次采集生效").length).toBeGreaterThan(0);
   });
 
   it("日志导出设置项可见（默认路径 / 每次询问保存位置）", () => {
     render(() => <SettingsView />);
+    gotoSection("日志分析");
     expect(screen.getByText("默认导出路径")).toBeTruthy();
     expect(screen.getByText("每次导出询问保存位置")).toBeTruthy();
   });
 
   it("日志显示列复选框可见且默认 STANDARD：UID 关，PID/TID/应用开", () => {
     render(() => <SettingsView />);
-    expect(screen.getByText("日志显示列")).toBeTruthy();
+    gotoSection("日志分析");
+    expect(screen.getByText("显示列")).toBeTruthy();
     for (const name of ["时间", "PID", "TID", "级别", "Tag", "应用"]) {
       expect((screen.getByRole("checkbox", { name }) as HTMLInputElement).checked).toBe(true);
     }
@@ -733,9 +742,9 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
 
   it("日志显示列走 YoFormRow：标题备注在左侧信息栈，复选在右侧控件槽", () => {
     render(() => <SettingsView />);
-    const title = screen.getByText("日志显示列");
+    gotoSection("日志分析");
+    const title = screen.getByText("显示列");
     const row = title.closest(".yohu-form-row");
-    expect(row?.getAttribute("data-has-note")).toBe("");
     expect(row?.hasAttribute("data-has-description")).toBe(false);
     expect(row?.querySelector(".yohu-settings__checks")).toBeTruthy();
     expect(screen.getByRole("checkbox", { name: "时间" })).toBeTruthy();
@@ -743,6 +752,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
 
   it("关闭 PID 列立即写入 log_display_columns", async () => {
     render(() => <SettingsView />);
+    gotoSection("日志分析");
     fireEvent.click(screen.getByRole("checkbox", { name: "PID" }));
     await waitFor(() => {
       expect(mocks.settingsSet).toHaveBeenCalledWith(
@@ -755,6 +765,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
   it("浏览按钮：选择 adb.exe 后写入 adb_path 并弹保存 toast", async () => {
     mocks.dialogOpenFile.mockResolvedValue({ ok: true, path: "C:\\tools\\adb.exe" });
     render(() => <SettingsView />);
+    gotoSection("工具链");
     fireEvent.click(screen.getAllByText("浏览")[0] as HTMLElement);
     await waitFor(() => {
       expect(mocks.settingsSet).toHaveBeenCalledWith("adb_path", "C:\\tools\\adb.exe");
@@ -766,14 +777,14 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
 
   it("三项文件位置统一：只读 YoTextField + 浏览；数据目录走选文件夹", async () => {
     render(() => <SettingsView />);
+    gotoSection("工具链");
     const adb = await waitFor(() => screen.getByLabelText("ADB 路径") as HTMLInputElement);
     expect(adb.readOnly).toBe(true);
     expect(adb.value).toContain("adb.exe");
     expect(document.querySelectorAll(".yohu-settings__path")).toHaveLength(0);
-    expect(document.querySelectorAll('.yohu-text-field[data-width="control"]')).toHaveLength(4);
-    expect(document.querySelectorAll(".yohu-text-field[data-readonly]")).toHaveLength(4);
-    expect(screen.getAllByText("浏览")).toHaveLength(3);
-    expect(screen.getAllByText("打开")).toHaveLength(1);
+    expect(document.querySelectorAll('.yohu-text-field[data-width="control"]')).toHaveLength(2);
+    expect(document.querySelectorAll(".yohu-text-field[data-readonly]")).toHaveLength(2);
+    expect(screen.getAllByText("浏览")).toHaveLength(2);
     for (const name of ["ADB 路径", "数据目录"]) {
       const row = screen.getByLabelText(name).closest(".yohu-form-row");
       expect(row?.getAttribute("data-has-note")).toBe("");
@@ -788,10 +799,18 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
       );
       expect(mocks.settingsSet).toHaveBeenCalledWith("data_root", "D:\\YohuData");
     });
+
+    gotoSection("日志分析");
+    expect(document.querySelectorAll('.yohu-text-field[data-width="control"]')).toHaveLength(1);
+    expect(screen.getAllByText("浏览")).toHaveLength(1);
+    gotoSection("关于");
+    expect(document.querySelectorAll('.yohu-text-field[data-width="control"]')).toHaveLength(1);
+    expect(screen.getAllByText("打开")).toHaveLength(1);
   });
 
   it("日志时间格式切换立即写入 log_time_format", async () => {
     render(() => <SettingsView />);
+    gotoSection("日志分析");
     expect(screen.getByText("清单时间显示")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "日期 + 时分秒.毫秒" }));
     fireEvent.click(screen.getByRole("option", { name: "时分秒.毫秒" }));
@@ -802,6 +821,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
 
   it("日志内容配色切换立即写入 log_color_scheme", async () => {
     render(() => <SettingsView />);
+    gotoSection("日志分析");
     expect(screen.getByText("内容配色")).toBeTruthy();
     expect(screen.getByText("内容配色").closest(".yohu-form-row")?.hasAttribute("data-has-description")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Yohu" }));
@@ -813,6 +833,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
 
   it("日志长文本切换立即写入 log_line_layout", async () => {
     render(() => <SettingsView />);
+    gotoSection("日志分析");
     expect(screen.getByText("长文本")).toBeTruthy();
     expect(screen.getByText("长文本").closest(".yohu-form-row")?.hasAttribute("data-has-description")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "单行（LogCat）" }));
@@ -828,6 +849,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
       groups: [{ id: "g-device", name: "设备信息", entries: [] }],
     });
     render(() => <SettingsView />);
+    gotoSection("命令终端");
     expect(screen.getByRole("button", { name: "全部折叠" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "全部折叠" }));
     fireEvent.click(screen.getByRole("option", { name: "全部展开" }));
@@ -851,6 +873,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
 
   it("终端时间格式切换立即写入 terminal_time_format", async () => {
     render(() => <SettingsView />);
+    gotoSection("命令终端");
     expect(screen.getByText("结果显示时间格式")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "时分秒.毫秒" }));
     fireEvent.click(screen.getByRole("option", { name: "日期 + 时分秒.毫秒" }));
@@ -887,6 +910,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
       message: "buffer_capacity 必须大于 0",
     });
     render(() => <SettingsView />);
+    gotoSection("日志分析");
     fireEvent.change(screen.getByLabelText("缓冲最大行数"), { target: { value: "0" } });
     await waitFor(() => {
       expect(mocks.settingsSet).toHaveBeenCalledWith("buffer_capacity", 0);
@@ -900,6 +924,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
       message: "buffer_capacity 必须是非负整数",
     });
     render(() => <SettingsView />);
+    gotoSection("日志分析");
     fireEvent.change(screen.getByLabelText("缓冲最大行数"), { target: { value: "1.5" } });
     await waitFor(() => {
       expect(mocks.settingsSet).toHaveBeenCalledWith("buffer_capacity", "1.5");
@@ -921,6 +946,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
       expect(mocks.updateInfo).toHaveBeenCalledTimes(1);
     });
     await mocks.updateInfo.mock.results[0]?.value;
+    gotoSection("关于");
     expect(screen.getByText("yohurm/Windows-YoADBTools")).toBeTruthy();
     expect(mocks.updateInfo).toHaveBeenCalledTimes(1);
   });
@@ -928,9 +954,13 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
   it("启用项为 YoSwitch，无「启用」字样", () => {
     render(() => <SettingsView />);
     expect(screen.getByRole("switch", { name: "设备自动刷新" })).toBeTruthy();
+    gotoSection("日志分析");
     expect(screen.getByRole("switch", { name: "开始采集前清空设备缓冲（logcat -c）" })).toBeTruthy();
+    gotoSection("命令终端");
     expect(screen.getByRole("switch", { name: "输入命令默认加上 adb" })).toBeTruthy();
+    gotoSection("文件管理");
     expect(screen.getByRole("switch", { name: "拖入时指向文件夹" })).toBeTruthy();
+    gotoSection("投屏显示");
     expect(screen.getByRole("switch", { name: "强制 ADB forward（跳过 reverse）" })).toBeTruthy();
     expect(screen.queryByText("启用")).toBeNull();
     expect(screen.queryByText("自动刷新间隔")).toBeNull();
@@ -957,15 +987,17 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
     expect(root?.getAttribute("data-pad")).toBe("margin");
     expect(root?.getAttribute("data-column")).toBe("measure");
     const chrome = root?.querySelector(":scope > .yohu-chrome");
-    const scroller = root?.querySelector(":scope > .yohu-scroller");
+    const scroller = root?.querySelector(".yohu-settings__body > .yohu-scroller");
     expect(chrome).toBeTruthy();
     expect(scroller).toBeTruthy();
     expect(scroller?.querySelector(".yohu-panel")).toBeTruthy();
     expect(scroller?.contains(chrome as Node)).toBe(false);
+    expect(root?.querySelector(".yohu-settings__nav")).toBeTruthy();
   });
 
   it("关于面板展示身份与路径，打开走 system.openPath", async () => {
     render(() => <SettingsView />);
+    gotoSection("关于");
     await waitFor(() => {
       expect(screen.getByText("0.1.0")).toBeTruthy();
     });
@@ -989,11 +1021,12 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
   it("关于面板可检查更新；已最新提示；有新版本则下载后确认安装", async () => {
     updateStore.bindIpc();
     render(() => <SettingsView />);
+    gotoSection("关于");
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "检查更新" })).toBeTruthy();
     });
     expect(screen.queryByRole("heading", { name: "更新" })).toBeNull();
-    const about = screen.getByRole("heading", { name: "关于" }).closest(".yohu-panel");
+    const about = screen.getByRole("heading", { name: "关于" }).closest(".yohu-settings__pane");
     expect(about?.textContent).toContain("检查更新");
     fireEvent.click(screen.getByRole("button", { name: "检查更新" }) as HTMLButtonElement);
     await waitFor(() => {
@@ -1045,6 +1078,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
 
   it("稍后关窗不清 pending，出场期间仍能读版本", async () => {
     render(() => <SettingsView />);
+    gotoSection("关于");
     mocks.updateCheck.mockResolvedValueOnce({
       has_new_version: true,
       version: "1.2.0",

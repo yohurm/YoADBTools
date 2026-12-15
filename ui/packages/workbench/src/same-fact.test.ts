@@ -33,6 +33,14 @@ function expectOnce(needle: string, name: string): void {
   expect(times(src, "export function " + name)).toBe(0);
 }
 
+/** 设置文案助手集中在 settings-copy.ts：导出一份，字面量只出现一次。 */
+function expectExportedOnce(needle: string, name: string): void {
+  const src = production();
+  expect(times(src, needle), needle).toBe(1);
+  expect(times(src, "function " + name)).toBe(1);
+  expect(times(src, "export function " + name)).toBe(1);
+}
+
 /**
  * 返回值函数的 times("fn()") 含声明行里的 fn()。
  * calls 是这个口径下的次数。引用绑定不带括号，不记进 calls。
@@ -43,22 +51,22 @@ function expectCalls(name: string, calls: number): void {
 
 describe("立即生效文案", () => {
   it("徽章和语气比较共用这一句，保存提示不并", () => {
-    expectOnce('"' + "立即" + "生效" + '"', "immediateCopy");
-    expectCalls("immediateCopy", 20);
+    expectExportedOnce('"' + "立即" + "生效" + '"', "immediateCopy");
+    expectCalls("immediateCopy", 2);
     expect(times(production(), '"' + "已保存（立即" + "生效）" + '"')).toBe(1);
   });
 });
 
 describe("已保存立即生效", () => {
   it("保存提示只留在函数体，徽章文案不并", () => {
-    expectOnce('"' + "已保存（立即" + "生效）" + '"', "savedNow");
-    expectCalls("savedNow", 19);
+    expectExportedOnce('"' + "已保存（立即" + "生效）" + '"', "savedNow");
+    expectCalls("savedNow", 21);
   });
 });
 
 describe("浏览动作", () => {
   it("三处浏览钮共用文案，打开不并", () => {
-    expectOnce('"' + "浏" + "览" + '"', "browseAction");
+    expectExportedOnce('"' + "浏" + "览" + '"', "browseAction");
     expectCalls("browseAction", 4);
     expect(production()).toContain('"' + "打" + "开" + '"');
   });
@@ -66,33 +74,33 @@ describe("浏览动作", () => {
 
 describe("设置面板溢出", () => {
   it("七张表面都可见溢出，不改成 ops", () => {
-    expectOnce('"' + "visible" + '"', "panelOverflow");
-    expectCalls("panelOverflow", 8);
+    expectExportedOnce('"' + "visible" + '"', "panelOverflow");
+    expectCalls("panelOverflow", 13);
     expect(production()).not.toContain('role="' + "ops" + '"');
   });
 });
 
 describe("路径与开关同句", () => {
   it("标题和无障碍名各收成一句", () => {
-    expectOnce('"' + "ADB " + "路径" + '"', "adbPathCopy");
+    expectExportedOnce('"' + "ADB " + "路径" + '"', "adbPathCopy");
     expectCalls("adbPathCopy", 3);
-    expectOnce('"' + "数据" + "目录" + '"', "dataRootCopy");
+    expectExportedOnce('"' + "数据" + "目录" + '"', "dataRootCopy");
     expectCalls("dataRootCopy", 3);
-    expectOnce('"' + "设备自动" + "刷新" + '"', "autoRefreshCopy");
+    expectExportedOnce('"' + "设备自动" + "刷新" + '"', "autoRefreshCopy");
     expectCalls("autoRefreshCopy", 3);
-    expectOnce('"' + "输入命令默认加上 " + "adb" + '"', "prependAdbCopy");
+    expectExportedOnce('"' + "输入命令默认加上 " + "adb" + '"', "prependAdbCopy");
     expectCalls("prependAdbCopy", 3);
-    expectOnce('"' + "拖入时指向" + "文件夹" + '"', "dropFolderCopy");
+    expectExportedOnce('"' + "拖入时指向" + "文件夹" + '"', "dropFolderCopy");
     expectCalls("dropFolderCopy", 3);
-    expectOnce('"' + "缓冲最大" + "行数" + '"', "bufferRowsCopy");
+    expectExportedOnce('"' + "缓冲最大" + "行数" + '"', "bufferRowsCopy");
     expectCalls("bufferRowsCopy", 3);
-    expectOnce('"' + "开始采集前清空设备缓冲（" + "logcat -c）" + '"', "clearLogCopy");
+    expectExportedOnce('"' + "开始采集前清空设备缓冲（" + "logcat -c）" + '"', "clearLogCopy");
     expectCalls("clearLogCopy", 3);
-    expectOnce('"' + "默认导出" + "路径" + '"', "exportPathCopy");
+    expectExportedOnce('"' + "默认导出" + "路径" + '"', "exportPathCopy");
     expectCalls("exportPathCopy", 3);
-    expectOnce('"' + "每次导出询问" + "保存位置" + '"', "askExportCopy");
+    expectExportedOnce('"' + "每次导出询问" + "保存位置" + '"', "askExportCopy");
     expectCalls("askExportCopy", 3);
-    expectOnce('"' + "应用" + "日志" + '"', "appLogsCopy");
+    expectExportedOnce('"' + "应用" + "日志" + '"', "appLogsCopy");
     expectCalls("appLogsCopy", 3);
   });
 });
