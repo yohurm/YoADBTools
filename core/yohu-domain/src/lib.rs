@@ -15,6 +15,7 @@ pub mod log_format;
 pub mod log_signal;
 pub mod mirror;
 pub mod mirror_key;
+pub mod paste;
 pub mod path;
 pub mod path_input;
 pub mod safety;
@@ -57,6 +58,9 @@ pub use log_signal::{scan_signal, SignalHit, SignalKind};
 pub use mirror::{
     apply_protocol, is_tcp_connection, params_of, start_encode, start_force_forward,
     MirrorEncodeParams, USB_ENCODE, WIFI_ENCODE,
+};
+pub use paste::{
+    plan_paste, ClipContent, PasteContext, PastePlan, PasteRefusal, PasteStep,
 };
 pub use path::{
     invalid_name_text, join_path, not_absolute_text, parent_of, path_segments, traversal_text,

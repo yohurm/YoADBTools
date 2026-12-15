@@ -168,6 +168,9 @@ pub fn apply_setting(
         SettingKey::MirrorClipboardSync => {
             settings.mirror_clipboard_sync = must_bool(key, value)?;
         }
+        SettingKey::MirrorShortcuts => {
+            settings.mirror_shortcuts = must_bool(key, value)?;
+        }
         SettingKey::TerminalPrependAdb => {
             settings.terminal_prepend_adb = must_bool(key, value)?;
         }
