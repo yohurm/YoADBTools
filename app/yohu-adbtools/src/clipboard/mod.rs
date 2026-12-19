@@ -7,15 +7,23 @@
 //! 本文件只做编排：写哪种格式、走哪条路由、何时提交。OLE / ObjC 只在
 //! `app/yohu-adbtools`，不进 core、不进 `commands/*` 业务分支、不进 Solid。
 
+mod cache;
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 pub(crate) mod model;
+pub(crate) use cache::cleanup_stale;
+mod selection;
+pub(crate) use selection::FileSnapshot;
+#[cfg(any(windows, target_os = "macos"))]
+use selection::{checked_snapshot, Selection};
 #[cfg(windows)]
 pub(crate) mod win;
 
 use std::sync::Arc;
 
 use tauri::AppHandle;
+#[cfg(any(windows, target_os = "macos"))]
+use tauri::Manager;
 use yohu_files::FileError;
 use yohu_protocol::{
     ClipboardFormat, ClipboardItem, ClipboardMode, ClipboardSnapshot, ClipboardWriteRequest,
@@ -43,41 +51,21 @@ pub enum ClipboardError {
     /// 系统剪贴板调用失败（不装 stderr / HRESULT 文本）。
     #[error("剪贴板操作失败")]
     Host,
-    /// 文本超出协议上限，已按 UTF-8 边界截断。
-    #[error("文本超出上限，已截断到 {kept_bytes} 字节")]
-    TooLong { kept_bytes: usize },
 }
 
-/// 写入后返回给调用方的落点信息（壳内部）。
-pub(crate) struct WriteOutcome {
-    pub result: ClipboardWriteResult,
-    /// 剪贴板对象持有者（Windows 需要保活；其它平台 `None`）。
-    pub owner: Option<ClipboardOwner>,
-}
-
-/// 剪贴板对象持有者。
-///
-/// **不持 COM 接口**：`IDataObject` 不是 `Send`，而 `AppState` 要求 `Send + Sync`。
-/// 这里只存载荷 + 接口指针（`usize`）；需要接口时在主线程用
-/// [`win::object_from_raw`] 重建（OLE 自己也持有引用，对象不会提前消失）。
-#[cfg(windows)]
+/// 平台主线程写入和持有者登记在同一闭包中完成。COM 引用只留在 Windows STA。
 pub(crate) struct ClipboardOwner {
-    pub payload: VFilePayload,
-    /// `IDataObject` 的原始指针（`Arc<VirtualFiles>` 的 COM 身份）。
-    pub raw: usize,
+    #[cfg(windows)]
+    payload: VFilePayload,
+    #[cfg(windows)]
+    tree_ready: Option<tokio::sync::oneshot::Receiver<bool>>,
+    #[cfg(windows)]
+    files_enabled: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(target_os = "macos")]
+    change_count: isize,
+    #[cfg(any(windows, target_os = "macos"))]
+    selection: Arc<Selection>,
 }
-
-#[cfg(not(windows))]
-pub(crate) struct ClipboardOwner {
-    /// macOS 已物化到会话目录，退出后仍需保留给 Finder。
-    pub session_dir: std::path::PathBuf,
-}
-
-/// `ClipboardOwner` 只需 `Send + Sync` 的字段。
-#[cfg(windows)]
-unsafe impl Send for ClipboardOwner {}
-#[cfg(windows)]
-unsafe impl Sync for ClipboardOwner {}
 
 /// 一次复制的会话目录 + 载荷。
 pub(crate) struct Prepared {
@@ -104,12 +92,10 @@ pub(crate) async fn prepare(
 
     let root = state.paths.clipboard_dir();
     std::fs::create_dir_all(&root).map_err(|_| FileError::Local(root.display().to_string()))?;
-    let session_id = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let session_dir = root.join(format!("{session_id}"));
-    std::fs::create_dir_all(&session_dir)
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let session_dir = root.join(format!("copy-{}-{id}", std::process::id()));
+    std::fs::create_dir(&session_dir)
         .map_err(|_| FileError::Local(session_dir.display().to_string()))?;
 
     let payload = VFilePayload {
@@ -121,73 +107,118 @@ pub(crate) async fn prepare(
         materialized: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
 
-    // 直写判据（§5.4）：小选择立刻物化，不进延迟路径。
-    let direct = crate::vfiles::materialize::should_write_direct(&payload.snapshot());
-    let mut formats = vec![
-        ClipboardFormat::PreferredDropEffect,
-        ClipboardFormat::PlainText,
-        ClipboardFormat::DeviceList,
-    ];
-    if direct {
-        crate::vfiles::materialize::materialize(&payload)
-            .await
-            .map_err(ClipboardError::Files)?;
-        formats.push(ClipboardFormat::FileDrop);
-    } else {
-        formats.push(ClipboardFormat::FileGroupDescriptor);
-        formats.push(ClipboardFormat::FileContents);
+    let mut formats = vec![ClipboardFormat::PlainText, ClipboardFormat::DeviceList];
+    let has_dirs = payload.snapshot().iter().any(|entry| entry.is_dir);
+    #[cfg(target_os = "macos")]
+    {
+        // Finder 只接受已物化的路径。树触顶时仅保留内存格式。
+        let mut tree_fault = None;
+        if has_dirs {
+            if let Err(err) = expand_tree(state, &payload, req.generation).await {
+                tree_fault = crate::ipc_map::tree_fault_of(&err);
+                if tree_fault.is_none() {
+                    return Err(err.into());
+                }
+            }
+        }
+        if tree_fault.is_none() {
+            crate::vfiles::materialize::materialize(&payload).await?;
+            formats.push(ClipboardFormat::HostFileUrls);
+        }
+        Ok(Prepared {
+            payload,
+            formats,
+            expanding: false,
+            tree_fault,
+        })
     }
+    #[cfg(not(target_os = "macos"))]
+    {
+        formats.push(ClipboardFormat::PreferredDropEffect);
+        if crate::vfiles::materialize::should_write_direct(&payload.snapshot()) {
+            crate::vfiles::materialize::materialize(&payload).await?;
+            formats.push(ClipboardFormat::FileDrop);
+        } else {
+            formats.push(ClipboardFormat::FileGroupDescriptor);
+            formats.push(ClipboardFormat::FileContents);
+        }
+        Ok(Prepared {
+            payload,
+            formats,
+            expanding: has_dirs,
+            tree_fault: None,
+        })
+    }
+}
 
-    // 目录树后台展开（与拖出同一取舍）。触顶只丢系统文件格式，私有格式照写。
-    let mut expanding = false;
-    // 触顶在后台发现：`ClipboardWriteResult` 先回 `tree_fault: None` + `expanding: true`，
-    // 展开结束（成功或触顶）再发 `clipboard/ready`（§5.2 / §8.2）。
-    let tree_fault = None;
-    if !direct && payload.snapshot().iter().any(|entry| entry.is_dir) {
-        expanding = true;
-        let browser = state.browser.clone();
-        let serial = payload.serial.clone();
-        let generation = req.generation;
-        let remotes: Vec<String> = payload
-            .snapshot()
-            .iter()
-            .map(|entry| entry.remote.clone())
-            .collect();
-        let live = payload.clone();
-        let app_ready = app.clone();
-        let formats_for_event = formats.clone();
-        tokio::spawn(async move {
-            use tauri::Emitter;
-            let (next, fault) = match browser
-                .list_tree(
-                    &serial,
-                    &remotes,
-                    generation,
-                    tokio_util::sync::CancellationToken::new(),
-                )
-                .await
-            {
-                Ok(tree) => (crate::vfiles::host_tree(tree), None),
-                Err(err) => (Vec::new(), crate::ipc_map::tree_fault_of(&err)),
-            };
-            live.replace_items(next);
-            let _ = app_ready.emit(
+#[cfg(any(windows, target_os = "macos"))]
+async fn expand_tree(
+    state: &AppState,
+    payload: &VFilePayload,
+    generation: u64,
+) -> Result<(), FileError> {
+    let remotes: Vec<_> = payload
+        .snapshot()
+        .into_iter()
+        .map(|item| item.remote)
+        .collect();
+    let tree = state
+        .browser
+        .list_tree(
+            &payload.serial,
+            &remotes,
+            generation,
+            state.root_cancel.child_token(),
+        )
+        .await?;
+    let items = crate::vfiles::host_tree(tree);
+    if items.is_empty() {
+        return Err(FileError::EmptyTree(
+            remotes.first().cloned().unwrap_or_default(),
+        ));
+    }
+    payload.replace_items(items);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn expand_on_owner(
+    payload: VFilePayload,
+    generation: u64,
+    mut formats: Vec<ClipboardFormat>,
+    ready: tokio::sync::oneshot::Sender<bool>,
+) {
+    tokio::spawn(async move {
+        use tauri::Emitter;
+        let state = payload.app.state::<AppState>();
+        let result = expand_tree(&state, &payload, generation).await;
+        let _ = ready.send(result.is_ok());
+        let current = state
+            .lock_clipboard_owner()
+            .as_ref()
+            .filter(|owner| Arc::ptr_eq(&owner.payload.items, &payload.items))
+            .map(|owner| Arc::clone(&owner.files_enabled));
+        if let Some(enabled) = current {
+            if let Err(err) = &result {
+                tracing::warn!(error = %err, "剪贴板目录展开失败");
+                enabled.store(false, std::sync::atomic::Ordering::Release);
+                formats.retain(|f| {
+                    matches!(f, ClipboardFormat::PlainText | ClipboardFormat::DeviceList)
+                });
+            }
+            let _ = payload.app.emit(
                 "clipboard/ready",
                 ClipboardWriteResult {
-                    formats: formats_for_event,
+                    formats,
                     expanding: false,
-                    tree_fault: fault,
+                    tree_fault: result
+                        .err()
+                        .as_ref()
+                        .and_then(crate::ipc_map::tree_fault_of),
                 },
             );
-        });
-    }
-
-    Ok(Prepared {
-        payload,
-        formats,
-        expanding,
-        tree_fault,
-    })
+        }
+    });
 }
 
 /// `ClipboardItem` → `DragOutItem`（`drag_roots` 的入参）。
@@ -202,20 +233,19 @@ fn to_tree_items(items: &[ClipboardItem]) -> Vec<yohu_protocol::DragOutItem> {
         .collect()
 }
 
-/// 私有格式载荷 JSON（`DeviceList` Entry 与 `PlainText` 都从这里派生）。
-pub(crate) fn device_list_json(
+/// 私有格式与进程内选择取自同一份清单。
+fn device_source(
     serial: &str,
     generation: u64,
     mode: ClipboardMode,
     items: &[ClipboardItem],
-) -> String {
-    let source = yohu_protocol::ClipboardDeviceSource {
+) -> yohu_protocol::ClipboardDeviceSource {
+    yohu_protocol::ClipboardDeviceSource {
         serial: serial.to_string(),
         generation,
         cut: matches!(mode, ClipboardMode::Cut),
         items: items.to_vec(),
-    };
-    serde_json::to_string(&source).unwrap_or_else(|_| "{}".into())
+    }
 }
 
 /// `PlainText` 内容：每行一条设备绝对路径（与旧 `copyRemotePaths` 一致）。
@@ -233,70 +263,120 @@ pub(crate) async fn write(
     app: &AppHandle,
     state: &AppState,
     req: ClipboardWriteRequest,
-) -> Result<WriteOutcome, ClipboardError> {
-    let prepared = prepare(app, state, &req).await?;
-    let formats = prepared.formats.clone();
-    let expanding = prepared.expanding;
-    let tree_fault = prepared.tree_fault.clone();
-    let payload = prepared.payload.clone();
-    let text = plain_text_of(&req.items);
-    let device_json = device_list_json(&req.serial, req.generation, req.mode, &req.items);
-    let direct = formats.contains(&ClipboardFormat::FileDrop);
-
-    #[cfg(windows)]
+) -> Result<ClipboardWriteResult, ClipboardError> {
+    #[cfg(any(windows, target_os = "macos"))]
     {
+        let Prepared {
+            payload,
+            formats,
+            expanding,
+            tree_fault,
+        } = prepare(app, state, &req).await?;
+        let text = plain_text_of(&req.items);
+        let source = device_source(&req.serial, req.generation, req.mode, &req.items);
+        let device_json = serde_json::to_string(&source).map_err(|_| ClipboardError::Host)?;
+        #[cfg(windows)]
+        let direct = formats.contains(&ClipboardFormat::FileDrop);
+        #[cfg(windows)]
+        let (tree_tx, tree_rx) = tokio::sync::oneshot::channel();
+        #[cfg(windows)]
+        let tree_payload = expanding.then(|| payload.clone());
+        #[cfg(target_os = "macos")]
+        let payload = formats
+            .contains(&ClipboardFormat::HostFileUrls)
+            .then_some(payload);
         let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = app.clone();
         app.run_on_main_thread(move || {
-            let result = win::set_clipboard(payload, text, device_json, direct);
-            let _ = tx.send(result);
-        })
-        .map_err(|_| ClipboardError::Host)?;
-        let owner = rx.await.map_err(|_| ClipboardError::Host)??;
-        Ok(WriteOutcome {
-            result: ClipboardWriteResult {
-                formats,
-                expanding,
-                tree_fault,
-            },
-            owner: Some(owner),
-        })
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let session_dir = payload.session_dir.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        app.run_on_main_thread(move || {
-            let result = macos::set_clipboard(payload, text, device_json);
-            let _ = tx.send(result);
+            let install = || -> Result<(), ClipboardError> {
+                #[cfg(windows)]
+                let files_enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                #[cfg(windows)]
+                win::set_clipboard(
+                    payload.clone(),
+                    text,
+                    device_json,
+                    direct,
+                    files_enabled.clone(),
+                )?;
+                #[cfg(target_os = "macos")]
+                let change_count = macos::set_clipboard(payload, text, device_json)?;
+                let owner = ClipboardOwner {
+                    #[cfg(windows)]
+                    payload,
+                    #[cfg(windows)]
+                    tree_ready: expanding.then_some(tree_rx),
+                    #[cfg(windows)]
+                    files_enabled,
+                    #[cfg(target_os = "macos")]
+                    change_count,
+                    selection: Arc::new(Selection::new(source)),
+                };
+                let state = handle.state::<AppState>();
+                let previous = state.lock_clipboard_owner().replace(owner);
+                #[cfg(windows)]
+                if let Some(previous) = previous {
+                    previous
+                        .files_enabled
+                        .store(false, std::sync::atomic::Ordering::Release);
+                    previous.payload.clear_session_dir();
+                }
+                #[cfg(target_os = "macos")]
+                drop(previous);
+                Ok(())
+            };
+            let _ = tx.send(install());
         })
         .map_err(|_| ClipboardError::Host)?;
         rx.await.map_err(|_| ClipboardError::Host)??;
-        Ok(WriteOutcome {
-            result: ClipboardWriteResult {
-                formats,
-                expanding,
-                tree_fault,
-            },
-            owner: Some(ClipboardOwner { session_dir }),
+        #[cfg(windows)]
+        if let Some(payload) = tree_payload {
+            expand_on_owner(payload, req.generation, formats.clone(), tree_tx);
+        }
+        Ok(ClipboardWriteResult {
+            formats,
+            expanding,
+            tree_fault,
         })
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = (text, device_json, direct, payload);
+        let _ = (app, state, req);
         Err(ClipboardError::Unsupported)
     }
 }
 
-/// 读系统剪贴板（只元数据）。
-pub(crate) async fn read(app: &AppHandle) -> Result<ClipboardSnapshot, ClipboardError> {
+/// 读取与登记使用同一主线程，解决回执迟到与新复制交错的问题。
+async fn read_files(app: &AppHandle, reserve_cut: bool) -> Result<FileSnapshot, ClipboardError> {
     #[cfg(any(windows, target_os = "macos"))]
     {
         let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle = app.clone();
         app.run_on_main_thread(move || {
             #[cfg(windows)]
             let result = win::read_clipboard();
             #[cfg(target_os = "macos")]
             let result = macos::read_clipboard();
+            let result = result.and_then(|snapshot| {
+                let state = handle.state::<AppState>();
+                // OLE 可能重入主线程，平台判断不能占用状态锁。
+                #[cfg(windows)]
+                let current = snapshot.device.is_some() && win::is_current();
+                #[cfg(windows)]
+                let selection = state
+                    .lock_clipboard_owner()
+                    .as_ref()
+                    .filter(|_| current)
+                    .map(|owner| Arc::clone(&owner.selection));
+                #[cfg(target_os = "macos")]
+                let selection = state
+                    .lock_clipboard_owner()
+                    .as_ref()
+                    .map(|owner| (owner.change_count, Arc::clone(&owner.selection)))
+                    .filter(|(count, _)| macos::is_current(*count))
+                    .map(|(_, selection)| selection);
+                checked_snapshot(snapshot, selection.as_ref(), reserve_cut)
+            });
             let _ = tx.send(result);
         })
         .map_err(|_| ClipboardError::Host)?;
@@ -304,34 +384,17 @@ pub(crate) async fn read(app: &AppHandle) -> Result<ClipboardSnapshot, Clipboard
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = app;
+        let _ = (app, reserve_cut);
         Err(ClipboardError::Unsupported)
     }
 }
 
-/// 读系统剪贴板里的纯文本（投屏文本同步用；不碰文件格式）。
-///
-/// 与 [`read`] 同一个 owner：`OleSetClipboard`（延迟渲染对象）与 `OpenClipboard`
-/// （传统 API）是两套机制共用同一个 OS 全局剪贴板，不能有第二个写者。
-pub(crate) async fn read_text(app: &AppHandle) -> Result<Option<String>, ClipboardError> {
-    #[cfg(any(windows, target_os = "macos"))]
-    {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        app.run_on_main_thread(move || {
-            #[cfg(windows)]
-            let result = win::read_text();
-            #[cfg(target_os = "macos")]
-            let result = macos::read_text();
-            let _ = tx.send(result);
-        })
-        .map_err(|_| ClipboardError::Host)?;
-        rx.await.map_err(|_| ClipboardError::Host)?
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        let _ = app;
-        Err(ClipboardError::Unsupported)
-    }
+pub(crate) async fn read(app: &AppHandle) -> Result<ClipboardSnapshot, ClipboardError> {
+    Ok(read_files(app, false).await?.snapshot)
+}
+
+pub(crate) async fn read_for_paste(app: &AppHandle) -> Result<FileSnapshot, ClipboardError> {
+    read_files(app, true).await
 }
 
 /// 写系统剪贴板的纯文本（投屏文本同步用）。
@@ -359,46 +422,73 @@ pub(crate) async fn write_text(app: &AppHandle, text: &str) -> Result<(), Clipbo
     }
 }
 
+#[cfg(windows)]
+async fn render_before_exit(
+    timeout: std::time::Duration,
+    render: impl std::future::Future<Output = Result<(), FileError>>,
+) -> bool {
+    match tokio::time::timeout(timeout, render).await {
+        Ok(Ok(())) => true,
+        Ok(Err(err)) => {
+            tracing::warn!(error = %err, "剪贴板退出物化失败");
+            false
+        }
+        Err(_) => false,
+    }
+}
+
 /// 退出提交（ADR-v6-051 §5.3，UDMF 规范要求）。
 ///
 /// 3s 预算：超时放弃渲染，只留 `PlainText` + `DeviceList`（纯内存），并记日志。
 /// 异常退出（panic / 强杀）按规范无法同步。
 pub(crate) fn commit_on_exit(state: &AppState) {
-    let Some(owner) = state.take_clipboard_owner() else {
+    let Some(owner) = state.lock_clipboard_owner().take() else {
         return;
     };
     #[cfg(windows)]
     {
-        let still_ours = win::is_current(&owner);
+        let still_ours = win::is_current();
         if !still_ours {
             // 剪贴板已被别的应用替换：什么都不做，清会话目录即可。
             owner.payload.clear_session_dir();
             return;
         }
-        if owner.payload.is_materialized() {
-            // 直写：已全部物化，OLE 持有真路径，flush 即可。
-            let _ = win::commit_materialized(&owner);
+        let mut owner = owner;
+        let tree_ready = owner.tree_ready.take();
+        let materialized = owner.payload.is_materialized()
+            || tauri::async_runtime::block_on(render_before_exit(
+                crate::limits::CLIPBOARD_EXIT_RENDER,
+                async {
+                    if let Some(tree) = tree_ready {
+                        if !tree.await.unwrap_or(false) {
+                            return Err(FileError::EmptyTree(
+                                owner
+                                    .payload
+                                    .snapshot()
+                                    .first()
+                                    .map(|entry| entry.remote.clone())
+                                    .unwrap_or_default(),
+                            ));
+                        }
+                    }
+                    crate::vfiles::materialize::materialize(&owner.payload).await
+                },
+            ));
+        // 等待 ADB 期间系统剪贴板可能已易主，不得提交别的应用的对象。
+        if !win::is_current() {
+            owner.payload.clear_session_dir();
             return;
         }
-        let payload = owner.payload.clone();
-        let deadline = std::time::Duration::from_secs(3);
-        let rendered = tauri::async_runtime::block_on(async {
-            tokio::time::timeout(deadline, async { payload.pull_all_blocking() }).await
-        });
-        match rendered {
-            Ok(Ok(())) => {
-                if win::commit_materialized(&owner).is_err() {
-                    state
-                        .app_log
-                        .error("clipboard_exit_partial: 退出提交失败，仅保留文本与私有格式");
-                }
-            }
-            _ => {
-                state
-                    .app_log
-                    .error("clipboard_exit_partial: 退出提交超时，仅保留文本与私有格式");
-                let _ = win::commit_text_only(&owner);
-            }
+        let result = if materialized {
+            win::commit_materialized(&owner)
+        } else {
+            state
+                .app_log
+                .error("clipboard_exit_partial: 退出物化失败或超时，仅保留文本与私有格式");
+            win::commit_text_only(&owner)
+        };
+        if result.is_err() {
+            state.app_log.error("clipboard_exit_partial: 退出提交失败");
         }
     }
     #[cfg(target_os = "macos")]
@@ -413,16 +503,18 @@ pub(crate) fn commit_on_exit(state: &AppState) {
     }
 }
 
-/// 启动时清残留会话目录（拖出与剪贴板各一个根）。
-pub(crate) fn cleanup_stale(clipboard_root: &std::path::Path) {
-    if clipboard_root.exists() {
-        let _ = std::fs::remove_dir_all(clipboard_root);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn exit_materialization_handles_success_failure_and_pending_io() {
+        let budget = std::time::Duration::from_millis(20);
+        assert!(render_before_exit(budget, async { Ok(()) }).await);
+        assert!(!render_before_exit(budget, async { Err(FileError::ProgressJoin) }).await);
+        assert!(!render_before_exit(budget, std::future::pending()).await);
+    }
     use yohu_protocol::EntryKind;
 
     fn item(remote: &str) -> ClipboardItem {
@@ -442,7 +534,13 @@ mod tests {
 
     #[test]
     fn device_list_json_roundtrips_and_carries_cut() {
-        let json = device_list_json("S1", 7, ClipboardMode::Cut, &[item("/sdcard/a.txt")]);
+        let json = serde_json::to_string(&device_source(
+            "S1",
+            7,
+            ClipboardMode::Cut,
+            &[item("/sdcard/a.txt")],
+        ))
+        .unwrap();
         let back: yohu_protocol::ClipboardDeviceSource = serde_json::from_str(&json).unwrap();
         assert_eq!(back.serial, "S1");
         assert_eq!(back.generation, 7);
@@ -452,7 +550,13 @@ mod tests {
 
     #[test]
     fn copy_mode_is_not_cut() {
-        let json = device_list_json("S1", 1, ClipboardMode::Copy, &[item("/sdcard/a")]);
+        let json = serde_json::to_string(&device_source(
+            "S1",
+            1,
+            ClipboardMode::Copy,
+            &[item("/sdcard/a")],
+        ))
+        .unwrap();
         let back: yohu_protocol::ClipboardDeviceSource = serde_json::from_str(&json).unwrap();
         assert!(!back.cut);
     }

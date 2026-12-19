@@ -34,6 +34,14 @@ pub const TASK_FINISHED_RETENTION: Duration = Duration::from_secs(60);
 /// 任务中心终态保留条数上限（与保留时长先到先回收）。
 pub const TASK_RETENTION_MAX: usize = 64;
 
+/// 退出时延迟渲染的最长等待时间。
+#[cfg(windows)]
+pub const CLIPBOARD_EXIT_RENDER: Duration = Duration::from_secs(3);
+/// 投屏暂存快照预算。文件页大文件传输不受此限制。
+pub const MIRROR_STAGE_ROOT: &str = "/sdcard/Download/YohuAdbTools/clipboard";
+pub const MIRROR_STAGE_BYTES: u64 = 16 * 1024 * 1024;
+pub const MIRROR_STAGE_FILES: usize = 16;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -13,6 +13,7 @@ use tauri::{AppHandle, Manager};
 use tokio_util::sync::CancellationToken;
 
 use crate::state::AppState;
+use crate::tasks::TaskCenter;
 use yohu_files::FileError;
 use yohu_protocol::{Direction, TransferRequest};
 
@@ -36,15 +37,21 @@ impl TransferRuns {
         }
     }
 
-    pub fn allocate(&self) -> (u32, CancellationToken) {
+    fn allocate(
+        &self,
+        parent: &CancellationToken,
+        task: Option<(Arc<TaskCenter>, u32)>,
+    ) -> TransferGuard {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        let cancel = CancellationToken::new();
+        // 取消父作业会立即传播；单独取消该文件不会反向取消父作业或其它文件。
+        let cancel = parent.child_token();
         self.lock_cancels().insert(id, cancel.clone());
-        (id, cancel)
-    }
-
-    pub fn release(&self, id: u32) {
-        self.lock_cancels().remove(&id);
+        TransferGuard {
+            id,
+            cancel,
+            runs: self.clone(),
+            task,
+        }
     }
 
     pub fn cancel(&self, id: u32) {
@@ -54,7 +61,36 @@ impl TransferRuns {
     }
 }
 
-/// 一次传输：构造即 `allocate` + 任务中心；轮询完 `TransferRunner` 后 `release` / `finish`。
+/// 传输完成或 Future 被丢弃时，释放取消入口和任务条目。
+struct TransferGuard {
+    id: u32,
+    cancel: CancellationToken,
+    runs: TransferRuns,
+    task: Option<(Arc<TaskCenter>, u32)>,
+}
+
+impl Drop for TransferGuard {
+    fn drop(&mut self) {
+        self.runs.lock_cancels().remove(&self.id);
+        self.cancel.cancel();
+        if let Some((tasks, id)) = &self.task {
+            tasks.finish(*id);
+        }
+    }
+}
+
+fn transfer_spec(id: u32, req: TransferRequest, direction: Direction) -> yohu_files::TransferSpec {
+    yohu_files::TransferSpec {
+        id,
+        serial: req.serial,
+        direction,
+        local: req.local,
+        remote: req.remote,
+        expected_bytes: req.expected_bytes,
+    }
+}
+
+/// 一次传输：构造即发号登记；完成或中断均通过守卫释放。
 #[must_use]
 pub struct TransferRun {
     pub id: u32,
@@ -85,24 +121,19 @@ fn task_labels(direction: Direction, req: &TransferRequest) -> (String, String) 
 /// 完整寿命：allocate → 任务中心 → `TransferSpec` → `TransferRunner.run` → release → finish。
 pub fn run(app: AppHandle, req: TransferRequest, direction: Direction) -> TransferRun {
     let state = app.state::<AppState>();
-    let (id, cancel) = state.transfer_runs.allocate();
     let (name, detail) = task_labels(direction, &req);
     let task_id = state.tasks.register(name, detail, None);
     let transfers = state.transfers.clone();
     let sink = state.event_tx.clone();
-    let spec = yohu_files::TransferSpec {
-        id,
-        serial: req.serial.clone(),
-        direction,
-        local: req.local.clone(),
-        remote: req.remote.clone(),
-        expected_bytes: req.expected_bytes,
-    };
+    let guard = state.transfer_runs.allocate(
+        &state.root_cancel,
+        Some((Arc::clone(&state.tasks), task_id)),
+    );
+    let id = guard.id;
+    let spec = transfer_spec(id, req, direction);
     let inner = Box::pin(async move {
-        let result = transfers.run(spec, cancel, sink).await;
+        let result = transfers.run(spec, guard.cancel.clone(), sink).await;
         let state = app.state::<AppState>();
-        state.transfer_runs.release(id);
-        state.tasks.finish(task_id);
         match result {
             Ok(_) => Ok(id),
             Err(e) => {
@@ -133,38 +164,13 @@ pub async fn run_untracked(
     direction: Direction,
     cancel: CancellationToken,
 ) -> Result<u32, FileError> {
-    let (id, merged_cancel) = {
-        let (id, allocated) = state.transfer_runs.allocate();
-        // 外部取消令牌与自分配令牌合并：任一取消即停。
-        let merged = CancellationToken::new();
-        let merged_child = merged.clone();
-        let allocated_child = allocated.clone();
-        let outer = cancel.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = allocated_child.cancelled() => merged_child.cancel(),
-                _ = outer.cancelled() => {
-                    allocated_child.cancel();
-                    merged_child.cancel();
-                }
-            }
-        });
-        (id, merged)
-    };
-    let spec = yohu_files::TransferSpec {
-        id,
-        serial: req.serial.clone(),
-        direction,
-        local: req.local.clone(),
-        remote: req.remote.clone(),
-        expected_bytes: req.expected_bytes,
-    };
-    let result = state
+    let guard = state.transfer_runs.allocate(&cancel, None);
+    let spec = transfer_spec(guard.id, req, direction);
+    state
         .transfers
-        .run(spec, merged_cancel, state.event_tx.clone())
-        .await;
-    state.transfer_runs.release(id);
-    result.map(|_bytes| id)
+        .run(spec, guard.cancel.clone(), state.event_tx.clone())
+        .await
+        .map(|_| guard.id)
 }
 
 pub fn cancel(state: &AppState, id: u32) {
@@ -173,13 +179,42 @@ pub fn cancel(state: &AppState, id: u32) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn transfer_lock_sentence_once() {
-        let src = include_str!("transfer_runs.rs");
-        let production = src
-            .split_once("mod tests")
-            .map(|(head, _)| head)
-            .unwrap_or(src);
-        assert_eq!(production.matches("transfer lock poisoned").count(), 1);
+    fn cancelling_one_file_does_not_cancel_parent_or_siblings() {
+        let runs = TransferRuns::new();
+        let parent = CancellationToken::new();
+        let first = runs.allocate(&parent, None);
+        let second = runs.allocate(&parent, None);
+        runs.cancel(first.id);
+        assert!(first.cancel.is_cancelled());
+        assert!(!parent.is_cancelled());
+        assert!(!second.cancel.is_cancelled());
+        parent.cancel();
+        assert!(second.cancel.is_cancelled());
+        assert!(runs.allocate(&parent, None).cancel.is_cancelled());
+    }
+
+    #[test]
+    fn completed_or_abandoned_transfers_release_their_registration() {
+        let runs = TransferRuns::new();
+        let parent = CancellationToken::new();
+        let (tx, _rx) = tokio::sync::mpsc::channel(1);
+        let tasks = Arc::new(TaskCenter::new(tx));
+        let id = tasks.register("upload".into(), String::new(), None);
+        let tracked = runs.allocate(&parent, Some((tasks.clone(), id)));
+        for _ in 0..100 {
+            let file = runs.allocate(&parent, None);
+            assert_eq!(runs.lock_cancels().len(), 2);
+            drop(file);
+            assert_eq!(runs.lock_cancels().len(), 1);
+        }
+        let token = tracked.cancel.clone();
+        drop(tracked);
+        assert!(runs.lock_cancels().is_empty());
+        assert!(token.is_cancelled());
+        assert!(!parent.is_cancelled());
+        assert!(!tasks.summary()[0].active);
     }
 }

@@ -93,24 +93,12 @@ impl AppState {
         let _ = self.event_tx.try_send(event);
     }
 
-    /// 替换剪贴板持有者，返回旧对象（调用方决定是否清理）。
-    ///
-    /// 同一时间只能有一个复制（UDMF 规范），所以是单槽。
-    pub fn swap_clipboard_owner(
+    /// 仅在主线程读写文件剪贴板时持有，禁止跨 await。
+    pub(crate) fn lock_clipboard_owner(
         &self,
-        next: crate::clipboard::ClipboardOwner,
-    ) -> Option<crate::clipboard::ClipboardOwner> {
+    ) -> std::sync::MutexGuard<'_, Option<crate::clipboard::ClipboardOwner>> {
         self.clipboard_owner
             .lock()
             .expect("clipboard lock poisoned")
-            .replace(next)
-    }
-
-    /// 取走持有者（退出提交用）。取走后不再持有，`Drop` 时按平台决定清目录。
-    pub fn take_clipboard_owner(&self) -> Option<crate::clipboard::ClipboardOwner> {
-        self.clipboard_owner
-            .lock()
-            .expect("clipboard lock poisoned")
-            .take()
     }
 }

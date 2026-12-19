@@ -89,6 +89,25 @@ struct Inner {
     in_operation: bool,
 }
 
+/// 拖出在落下后才能拉取；剪贴板在退出降级后永久关闭文件格式。
+enum FileAccess {
+    Drag(Arc<AtomicBool>),
+    Clipboard(Arc<AtomicBool>),
+}
+
+impl FileAccess {
+    fn text_only(&self) -> bool {
+        matches!(self, Self::Clipboard(enabled) if !enabled.load(Ordering::Acquire))
+    }
+
+    fn can_read(&self, in_operation: bool) -> bool {
+        match self {
+            Self::Drag(dropped) => in_operation || dropped.load(Ordering::Acquire),
+            Self::Clipboard(enabled) => enabled.load(Ordering::Acquire),
+        }
+    }
+}
+
 /// 虚拟文件数据对象。
 ///
 /// 一个对象承载**全部** Entry（UDMF「一个 Record 多 Entry」，ADR-v6-051 §1.1）：
@@ -96,18 +115,11 @@ struct Inner {
 /// - `CF_UNICODETEXT`：每行一条设备绝对路径
 /// - `YohuDeviceFiles`：私有 JSON（应用内粘贴）
 /// - `CF_HDROP`：已物化的真路径（直写 / 退出提交后）
-///
-/// `dropped` 由手势侧置位；剪贴板侧 `always_ready` 恒真。
 #[implement(IDataObject, IDataObjectAsyncCapability)]
 pub(crate) struct VirtualFiles {
     inner: Mutex<Inner>,
     payload: VFilePayload,
-    /// 手势侧：`QueryContinueDrag` 已确认松开。此前拒绝 FileContents，避免 hover 就 pull。
-    dropped: Arc<AtomicBool>,
-    /// 剪贴板侧：不走手势，直接允许取内容。
-    always_ready: bool,
-    /// 剪贴板侧：`Drop` 是否清会话目录（退出提交后要保留已物化文件）。
-    clean_on_drop: bool,
+    access: FileAccess,
     /// `CF_UNICODETEXT` 内容（每行一条设备路径）。
     text: String,
     /// 私有格式 JSON。
@@ -116,7 +128,7 @@ pub(crate) struct VirtualFiles {
 
 impl Drop for VirtualFiles {
     fn drop(&mut self) {
-        if self.clean_on_drop {
+        if matches!(self.access, FileAccess::Drag(_)) {
             self.payload.clear_session_dir();
         }
     }
@@ -131,25 +143,26 @@ impl VirtualFiles {
                 in_operation: false,
             }),
             payload,
-            dropped,
-            always_ready: false,
-            clean_on_drop: true,
+            access: FileAccess::Drag(dropped),
             text: String::new(),
             device_json: String::new(),
         }
     }
 
     /// 剪贴板用：无手势，`GetData` 直接可用，并承载文本与私有格式 Entry。
-    pub(crate) fn for_clipboard(payload: VFilePayload, text: String, device_json: String) -> Self {
+    pub(crate) fn for_clipboard(
+        payload: VFilePayload,
+        text: String,
+        device_json: String,
+        enabled: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             inner: Mutex::new(Inner {
                 pulled: HashMap::new(),
                 in_operation: false,
             }),
             payload,
-            dropped: Arc::new(AtomicBool::new(true)),
-            always_ready: true,
-            clean_on_drop: false,
+            access: FileAccess::Clipboard(enabled),
             text,
             device_json,
         }
@@ -159,45 +172,13 @@ impl VirtualFiles {
         self.inner.lock().expect("vfiles lock")
     }
 
-    /// `Arc<VirtualFiles>` → `IDataObject`（每次调用产生一个新引用，共享同一对象）。
-    ///
-    /// `#[implement]` 生成的是 `From<VirtualFiles>`：COM 引用计数与 `Arc` 是两套，
-    /// 所以这里克隆出**一个新的 Rust 值**（共享同一份 `Mutex`/`Arc` 字段），
-    /// 交出的接口与剪贴板持有者指向同一状态。
-    pub(crate) fn to_data_object(this: &VirtualFiles) -> IDataObject {
-        IDataObject::from(VirtualFiles {
-            inner: Mutex::new(Inner {
-                pulled: HashMap::new(),
-                in_operation: false,
-            }),
-            payload: this.payload.clone(),
-            dropped: Arc::clone(&this.dropped),
-            always_ready: this.always_ready,
-            clean_on_drop: this.clean_on_drop,
-            text: this.text.clone(),
-            device_json: this.device_json.clone(),
-        })
-    }
-
-    /// `IDataObject` 的原始指针（`ClipboardOwner` 跨线程存它，不存接口）。
-    pub(crate) fn raw_of(data: &IDataObject) -> usize {
-        use windows::core::Interface;
-        data.as_raw() as usize
-    }
-
-    /// 从原始指针重建接口（主线程用）。`raw == 0` 返回 `None`。
-    ///
-    /// # Safety
-    /// `raw` 必须来自同一进程内仍被 OLE 持有的 `IDataObject`。
-    pub(crate) unsafe fn from_raw(raw: usize) -> Option<IDataObject> {
-        if raw == 0 {
-            return None;
+    fn query_format(&self, fmt: &FORMATETC) -> windows_core::HRESULT {
+        if self.access.text_only()
+            && fmt.cfFormat != fmt_text()
+            && fmt.cfFormat != fmt_device_list()
+        {
+            return DV_E_FORMATETC;
         }
-        use windows::core::Interface;
-        Some(IDataObject::from_raw(raw as *mut core::ffi::c_void))
-    }
-
-    fn query_format(fmt: &FORMATETC) -> windows_core::HRESULT {
         if fmt.dwAspect != DVASPECT_CONTENT.0 {
             return DV_E_FORMATETC;
         }
@@ -306,8 +287,7 @@ impl VirtualFiles {
 
     fn contents_medium(&self, lindex: i32) -> WinResult<STGMEDIUM> {
         let in_op = self.lock_inner().in_operation;
-        let dropped = self.dropped.load(Ordering::SeqCst);
-        if !self.always_ready && !in_op && !dropped {
+        if !self.access.can_read(in_op) {
             return Err(Error::from_hresult(DV_E_FORMATETC));
         }
         let path = self.ensure_pulled(lindex)?;
@@ -347,6 +327,10 @@ impl VirtualFiles {
             items[lindex as usize].clone()
         };
         let local = self.payload.session_dir.join(host_relative(&item.relative));
+        // 退出提交与小文件直写已完成物化，OLE 渲染不得再开一条 adb 传输。
+        if self.payload.is_materialized() {
+            return Ok(local);
+        }
         if let Some(parent) = local.parent() {
             std::fs::create_dir_all(parent).map_err(|e| Error::new(E_FAIL, e.to_string()))?;
         }
@@ -424,7 +408,7 @@ impl IDataObject_Impl for VirtualFiles_Impl {
     fn GetData(&self, pformatetcin: *const FORMATETC) -> WinResult<STGMEDIUM> {
         let fmt =
             unsafe { pformatetcin.as_ref() }.ok_or_else(|| Error::from_hresult(DV_E_FORMATETC))?;
-        if VirtualFiles::query_format(fmt) != S_OK {
+        if self.query_format(fmt) != S_OK {
             return Err(Error::from_hresult(DV_E_FORMATETC));
         }
         if fmt.cfFormat == fmt_group() {
@@ -458,7 +442,7 @@ impl IDataObject_Impl for VirtualFiles_Impl {
 
     fn QueryGetData(&self, pformatetc: *const FORMATETC) -> windows_core::HRESULT {
         match unsafe { pformatetc.as_ref() } {
-            Some(fmt) => VirtualFiles::query_format(fmt),
+            Some(fmt) => self.query_format(fmt),
             None => DV_E_FORMATETC,
         }
     }
@@ -497,6 +481,9 @@ impl IDataObject_Impl for VirtualFiles_Impl {
             lindex: -1,
             tymed: TYMED_HGLOBAL.0 as u32,
         };
+        if self.access.text_only() {
+            return unsafe { SHCreateStdEnumFmtEtc(&[hg(fmt_text()), hg(fmt_device_list())]) };
+        }
         let mut formats = vec![
             hg(fmt_drop_effect()),
             hg(fmt_group()),
@@ -510,7 +497,7 @@ impl IDataObject_Impl for VirtualFiles_Impl {
             hg(fmt_text()),
         ];
         // 私有格式与 CF_HDROP 只在剪贴板对象上声明；拖出不需要（也没有 JSON）。
-        if self.always_ready {
+        if matches!(self.access, FileAccess::Clipboard(_)) {
             formats.push(hg(fmt_device_list()));
             formats.push(hg(fmt_hdrop()));
         }
@@ -570,11 +557,28 @@ impl IDataObjectAsyncCapability_Impl for VirtualFiles_Impl {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn clipboard_variant_does_not_clean_session_dir_on_drop() {
-        // 退出提交后 Finder/Explorer 仍可能取物化文件，所以剪贴板对象不得删目录。
-        let src = include_str!("ole.rs");
-        assert!(src.contains("clean_on_drop: false"));
-        assert!(src.contains("clean_on_drop: true"));
+    fn suppressed_clipboard_formats_cannot_start_another_transfer() {
+        let enabled = Arc::new(AtomicBool::new(true));
+        let access = FileAccess::Clipboard(enabled.clone());
+        assert!(access.can_read(false));
+        assert!(!access.text_only());
+        enabled.store(false, Ordering::Release);
+        assert!(access.text_only());
+        assert!(!access.can_read(false));
+        assert!(!access.can_read(true));
+    }
+
+    #[test]
+    fn drag_still_requires_a_drop_or_started_operation() {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let access = FileAccess::Drag(dropped.clone());
+        assert!(!access.text_only());
+        assert!(!access.can_read(false));
+        assert!(access.can_read(true));
+        dropped.store(true, Ordering::Release);
+        assert!(access.can_read(false));
     }
 }

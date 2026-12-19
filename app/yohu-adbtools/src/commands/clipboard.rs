@@ -16,21 +16,13 @@ pub async fn clipboard_write(
     req: ClipboardWriteRequest,
 ) -> Result<ClipboardWriteResult, IpcError> {
     state.require_online(&req.serial).map_err(ipc_session)?;
-    let outcome = crate::clipboard::write(&app, &state, req)
+    crate::clipboard::write(&app, &state, req)
         .await
-        .map_err(ipc_clipboard)?;
-    let result = outcome.result;
-    // 旧持有者被替换：Drop 时按平台清会话目录（Windows 拖出语义）。
-    let _previous = outcome.owner.map(|owner| state.swap_clipboard_owner(owner));
-    Ok(result)
+        .map_err(ipc_clipboard)
 }
 
 #[tauri::command(rename = "clipboard.read")]
-pub async fn clipboard_read(
-    state: State<'_, AppState>,
-    app: AppHandle,
-) -> Result<ClipboardSnapshot, IpcError> {
-    let _ = &state;
+pub async fn clipboard_read(app: AppHandle) -> Result<ClipboardSnapshot, IpcError> {
     crate::clipboard::read(&app).await.map_err(ipc_clipboard)
 }
 

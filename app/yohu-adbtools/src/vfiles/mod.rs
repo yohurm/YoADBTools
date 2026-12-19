@@ -127,27 +127,6 @@ impl VFilePayload {
         .await
     }
 
-    /// 逐条拉齐所有文件条目（退出提交 / 小数据直写）。返回已落盘顶层路径。
-    ///
-    /// 目录条目只建目录，不递归——`list_tree` 已把子树展开成条目。
-    pub(crate) fn pull_all_blocking(&self) -> Result<(), yohu_files::FileError> {
-        let items = self.snapshot();
-        for item in &items {
-            let local = self.session_dir.join(host_relative(&item.relative));
-            if item.is_dir {
-                std::fs::create_dir_all(&local)
-                    .map_err(|_| yohu_files::FileError::Local(local.display().to_string()))?;
-                continue;
-            }
-            if let Some(parent) = local.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|_| yohu_files::FileError::Local(parent.display().to_string()))?;
-            }
-            self.pull_blocking(&local, &item.remote)?;
-        }
-        Ok(())
-    }
-
     /// 清会话目录。`Drop` 之外也可能主动调用（退出提交后）。
     pub(crate) fn clear_session_dir(&self) {
         if self.session_dir.exists() {

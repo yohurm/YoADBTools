@@ -1,4 +1,4 @@
-//! Windows 剪贴板：`OleSetClipboard` / `OleGetClipboard` / `OleFlushClipboard`。
+//! Windows 剪贴板：`OleSetClipboard` / `OleIsCurrentClipboard` / `OleFlushClipboard`。
 //!
 //! 只做平台句柄与格式读写；Entry 的构造在 [`crate::vfiles::ole`]（一个 `IDataObject`
 //! 承载全部格式，UDMF「一个 Record 多 Entry」，ADR-v6-051 §1.1）。
@@ -11,16 +11,18 @@
 
 #![allow(non_snake_case)]
 
-use std::sync::Arc;
+use std::cell::RefCell;
+use windows::core::Interface;
+use windows::Win32::System::Com::IDataObject;
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::{
-    OleFlushClipboard, OleGetClipboard, OleIsCurrentClipboard, OleSetClipboard,
+use windows::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
 };
+use windows::Win32::System::Ole::{OleFlushClipboard, OleSetClipboard};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
 use yohu_protocol::ClipboardSnapshot;
@@ -36,29 +38,29 @@ const OPEN_RETRY_MS: u64 = 20;
 const MAX_SCAN_BYTES: usize = 1 << 20;
 const MAX_SCAN_UNITS: usize = 1 << 22;
 
+thread_local! {
+    /// 持有独立 COM 引用，外部应用替换剪贴板后仍可安全比较。只在主线程使用。
+    static CURRENT: RefCell<Option<IDataObject>> = const { RefCell::new(None) };
+}
+
 /// 写系统剪贴板。`materialized` = 已全部物化（`CF_HDROP` 可用）。
 pub(super) fn set_clipboard(
     payload: VFilePayload,
     text: String,
     device_json: String,
     materialized: bool,
-) -> Result<ClipboardOwner, ClipboardError> {
+    enabled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<(), ClipboardError> {
     ensure_ole();
     if materialized {
         payload.mark_materialized();
     }
-    let object = Arc::new(VirtualFiles::for_clipboard(
-        payload.clone(),
-        text,
-        device_json,
-    ));
-    let data = VirtualFiles::to_data_object(&object);
-    let raw = VirtualFiles::raw_of(&data);
+    let data: IDataObject = VirtualFiles::for_clipboard(payload, text, device_json, enabled).into();
     unsafe {
         OleSetClipboard(&data).map_err(|_| ClipboardError::Host)?;
     }
-    // `object` 的 COM 引用由 OLE 持有；`Arc` 在这里可以放下，指针仍有效。
-    Ok(ClipboardOwner { payload, raw })
+    CURRENT.replace(Some(data));
+    Ok(())
 }
 
 /// 读系统剪贴板：私有 JSON > `CF_HDROP` > 文本（§6.1）。
@@ -75,14 +77,6 @@ pub(super) fn read_clipboard() -> Result<ClipboardSnapshot, ClipboardError> {
         snapshot.text = read_utf16(fmt_text());
         Ok(snapshot)
     })
-}
-
-/// 读系统剪贴板的纯文本（投屏文本同步用）。
-///
-/// 只读 `CF_UNICODETEXT`，不碰私有 JSON 与 `CF_HDROP`。
-pub(super) fn read_text() -> Result<Option<String>, ClipboardError> {
-    ensure_ole();
-    with_clipboard(|_| Ok(read_utf16(fmt_text())))
 }
 
 /// 写系统剪贴板的纯文本（投屏文本同步用）。
@@ -140,6 +134,9 @@ fn with_clipboard<T>(
 }
 
 fn lock_clipboard_hglobal(format: u16) -> Option<HGLOBAL> {
+    if format == 0 {
+        return None;
+    }
     unsafe {
         let handle = GetClipboardData(format as u32).ok()?;
         if handle.is_invalid() {
@@ -149,44 +146,47 @@ fn lock_clipboard_hglobal(format: u16) -> Option<HGLOBAL> {
     }
 }
 
-/// NUL 结尾的 UTF-8（私有 JSON）。
-fn read_utf8(format: u16) -> Option<String> {
-    if format == 0 {
-        return None;
-    }
-    let hglobal = lock_clipboard_hglobal(format)?;
+/// 系统句柄内存只在锁定期间借用，扫描长度同时受实际分配大小和格式限额约束。
+fn read_memory<T>(format: u16, limit: usize, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+    let handle = lock_clipboard_hglobal(format)?;
     unsafe {
-        let ptr = GlobalLock(hglobal) as *const u8;
+        let bytes = GlobalSize(handle).min(limit);
+        if bytes == 0 {
+            return None;
+        }
+        let ptr = GlobalLock(handle).cast::<u8>();
         if ptr.is_null() {
             return None;
         }
-        let mut len = 0usize;
-        while *ptr.add(len) != 0 && len < MAX_SCAN_BYTES {
-            len += 1;
-        }
-        let bytes = std::slice::from_raw_parts(ptr, len).to_vec();
-        let _ = GlobalUnlock(hglobal);
-        String::from_utf8(bytes).ok()
+        let value = decode(std::slice::from_raw_parts(ptr, bytes));
+        let _ = GlobalUnlock(handle);
+        value
     }
 }
 
-/// NUL 结尾的 UTF-16。
-fn read_utf16(format: u16) -> Option<String> {
-    let hglobal = lock_clipboard_hglobal(format)?;
-    unsafe {
-        let ptr = GlobalLock(hglobal) as *const u16;
-        if ptr.is_null() {
-            return None;
+fn decode_json(bytes: &[u8]) -> Option<String> {
+    let end = bytes.iter().position(|&b| b == 0)?;
+    std::str::from_utf8(&bytes[..end]).ok().map(str::to_owned)
+}
+
+fn decode_text(bytes: &[u8]) -> Option<String> {
+    let mut units = Vec::new();
+    for pair in bytes.chunks_exact(2) {
+        let unit = u16::from_le_bytes([pair[0], pair[1]]);
+        if unit == 0 {
+            return Some(String::from_utf16_lossy(&units));
         }
-        let mut len = 0usize;
-        while *ptr.add(len) != 0 && len < MAX_SCAN_UNITS {
-            len += 1;
-        }
-        let slice = std::slice::from_raw_parts(ptr, len);
-        let text = String::from_utf16_lossy(slice);
-        let _ = GlobalUnlock(hglobal);
-        Some(text)
+        units.push(unit);
     }
+    None
+}
+
+fn read_utf8(format: u16) -> Option<String> {
+    read_memory(format, MAX_SCAN_BYTES, decode_json)
+}
+
+fn read_utf16(format: u16) -> Option<String> {
+    read_memory(format, MAX_SCAN_UNITS * 2, decode_text)
 }
 
 fn read_hdrop() -> Vec<String> {
@@ -214,25 +214,24 @@ fn read_hdrop() -> Vec<String> {
 }
 
 /// 剪贴板里还是我们的对象吗（退出提交用，§5.3）。
-pub(super) fn is_current(owner: &ClipboardOwner) -> bool {
-    ensure_ole();
-    let Some(ours) = (unsafe { VirtualFiles::from_raw(owner.raw) }) else {
+pub(super) fn is_current() -> bool {
+    // windows 0.61 的 Result<()> 同时把 S_OK 和 S_FALSE 视作成功。这里必须保留 HRESULT。
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        #[link_name = "OleIsCurrentClipboard"]
+        fn ole_is_current_clipboard(data: *mut core::ffi::c_void) -> windows_core::HRESULT;
+    }
+
+    let Some(data) = CURRENT.with(|slot| slot.borrow().clone()) else {
         return false;
     };
-    unsafe {
-        if OleIsCurrentClipboard(&ours).is_err() {
-            return false;
-        }
-        let Ok(current) = OleGetClipboard() else {
-            return false;
-        };
-        VirtualFiles::raw_of(&current) == owner.raw
-    }
+    // SAFETY: 此 STA 持有 data 的强引用，比较期间本地克隆始终有效。
+    unsafe { ole_is_current_clipboard(data.as_raw()) == windows::Win32::Foundation::S_OK }
 }
 
 /// 退出提交：把延迟对象交给 OLE 全量渲染并常驻。
 ///
-/// 前置条件：调用方已 `pull_all_blocking()` 成功（§5.3 的 3s 预算内）。
+/// 前置条件：调用方已 `materialize()` 成功（§5.3 的 3s 预算内）。
 pub(super) fn commit_materialized(owner: &ClipboardOwner) -> Result<(), ClipboardError> {
     ensure_ole();
     owner.payload.mark_materialized();
@@ -243,21 +242,28 @@ pub(super) fn commit_materialized(owner: &ClipboardOwner) -> Result<(), Clipboar
 ///
 /// 实现方式：不置 `materialized`，`CF_HDROP` 因此不可用——Explorer 拿不到文件，
 /// 但记事本与本应用仍可粘。
-pub(super) fn commit_text_only(_owner: &ClipboardOwner) -> Result<(), ClipboardError> {
+pub(super) fn commit_text_only(owner: &ClipboardOwner) -> Result<(), ClipboardError> {
     ensure_ole();
+    owner
+        .files_enabled
+        .store(false, std::sync::atomic::Ordering::Release);
     unsafe { OleFlushClipboard().map_err(|_| ClipboardError::Host) }
-}
-
-/// 释放我们持有的 HGLOBAL（`SetClipboardData` 失败时的清理）。
-#[allow(dead_code)]
-fn free(hglobal: HGLOBAL) {
-    unsafe {
-        let _ = GlobalFree(Some(hglobal));
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{decode_json, decode_text};
+
+    #[test]
+    fn clipboard_scan_stays_within_the_allocated_bytes() {
+        assert_eq!(decode_json(b"{}\0ignored").as_deref(), Some("{}"));
+        assert_eq!(decode_json(b"{"), None);
+        assert_eq!(decode_json(&[0xff, 0]), None);
+        assert_eq!(decode_text(&[65, 0, 0, 0, 1]).as_deref(), Some("A"));
+        assert_eq!(decode_text(&[65, 0, 0]), None);
+        assert_eq!(decode_text(&[]), None);
+    }
+
     #[test]
     fn copy_path_never_flushes() {
         // ADR-v6-051 §5.1：复制时不 flush；只有 `commit_*` 可以。

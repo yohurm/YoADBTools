@@ -1,6 +1,6 @@
 //! 关窗后的退出。主人是根取消令牌。
 //!
-//! 顺序：取消 → 等本进程的 adb 子进程收敛；到点仍在则强杀其进程树 → 设置 flush。
+//! 顺序：剪贴板提交 → 取消 → 等本进程的 adb 子进程收敛；到点仍在则强杀其进程树 → 设置 flush。
 //! 不按会话调用 stop / detach。呈现表面在进程退出时拆掉，不跟投屏 stop 绑在一起。
 
 use std::time::{Duration, Instant};
@@ -64,9 +64,10 @@ pub(crate) fn parse_ps_row(line: &str) -> Option<ProcRow> {
 /// 剪贴板提交（ADR-v6-051 §5.3）在 adb 收敛**之前**：它要用 `transfer_runs` 拉未物化条目，
 /// 而那是 adb 子进程。UDMF 规范要求退出前提交延迟数据，所以给它 3s 预算（内部自带超时）。
 pub fn shutdown(state: &AppState) {
+    // 物化会用根令牌的子令牌，先完成有时限的提交。
+    crate::clipboard::commit_on_exit(state);
     state.root_cancel.cancel();
     state.present.shutdown();
-    crate::clipboard::commit_on_exit(state);
     let parent = std::process::id();
     let started = Instant::now();
     tauri::async_runtime::block_on(async {
@@ -90,10 +91,10 @@ pub fn shutdown(state: &AppState) {
         tracing::warn!("退出时保存设置失败: {e}");
     }
     crate::dnd::cleanup_stale(&state.paths.drag_out_dir());
-    crate::clipboard::cleanup_stale(&state.paths.clipboard_dir());
+    // 已提交的文件仍由系统剪贴板引用，留到下次启动清理。
 }
 
-fn snapshot_processes() -> Vec<ProcRow> {
+pub(crate) fn snapshot_processes() -> Vec<ProcRow> {
     #[cfg(windows)]
     {
         windows_snapshot()

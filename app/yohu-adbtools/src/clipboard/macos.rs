@@ -10,6 +10,7 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, ProtocolObject};
+use objc2::ClassType;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSPasteboardWriting};
 use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 
@@ -25,28 +26,30 @@ pub(super) const DEVICE_LIST_UTI: &str = "com.yohu.devicelist";
 ///
 /// 前置条件：调用方已物化（[`super::prepare`] 在 macOS 分支保证）。
 pub(super) fn set_clipboard(
-    payload: VFilePayload,
+    payload: Option<VFilePayload>,
     text: String,
     device_json: String,
-) -> Result<(), ClipboardError> {
+) -> Result<isize, ClipboardError> {
     let pasteboard = NSPasteboard::generalPasteboard();
     pasteboard.clearContents();
 
-    let locals = payload.top_locals();
+    let locals = payload.map(|files| files.top_locals()).unwrap_or_default();
     let urls: Vec<Retained<NSURL>> = locals
         .iter()
         .map(|path| NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())))
         .collect();
     // 文件必须走 `writeObjects:`：`public.file-url` 的 plist 是**单个** NSURL，
-    // 用 `setPropertyList_forType` 塞数组 Finder 不认（会当成一个怪 plist 而不是文件列表）。
+    // 数组形式的属性列表会被 Finder 视作单一条目。
     if !urls.is_empty() {
-        let objects: Vec<ProtocolObject<dyn NSPasteboardWriting>> = urls
+        let objects: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = urls
             .into_iter()
             .map(ProtocolObject::from_retained)
             .collect();
         let array: Retained<NSArray<ProtocolObject<dyn NSPasteboardWriting>>> =
             NSArray::from_retained_slice(&objects);
-        pasteboard.writeObjects(&array);
+        if !pasteboard.writeObjects(&array) {
+            return Err(ClipboardError::Host);
+        }
     }
 
     let text_ns = NSString::from_str(&text);
@@ -57,10 +60,14 @@ pub(super) fn set_clipboard(
     // 私有 JSON（`NSData`，UTF-8）。文本与私有格式不冲突：Finder 只认前者里的文件项。
     let uti = NSString::from_str(DEVICE_LIST_UTI);
     let data = NSData::with_bytes(device_json.as_bytes());
-    unsafe {
-        pasteboard.setData_forType(&data, &uti);
+    if !pasteboard.setData_forType(Some(&data), &uti) {
+        return Err(ClipboardError::Host);
     }
-    Ok(())
+    Ok(pasteboard.changeCount())
+}
+
+pub(super) fn is_current(change_count: isize) -> bool {
+    NSPasteboard::generalPasteboard().changeCount() == change_count
 }
 
 /// 写纯文本（`clipboard::write_text` 的 macOS 落点）。
@@ -79,33 +86,26 @@ fn set_text_only(text: String) -> Result<(), ClipboardError> {
     Ok(())
 }
 
-/// 读纯文本（`clipboard::read_text` 的 macOS 落点）。只读 `NSPasteboardTypeString`。
-pub(super) fn read_text() -> Result<Option<String>, ClipboardError> {
-    let pasteboard = NSPasteboard::generalPasteboard();
-    Ok(unsafe { pasteboard.stringForType(NSPasteboardTypeString) }.map(|s| s.to_string()))
-}
-
 /// 读系统剪贴板：私有 JSON > 文件 URL > 文本。
 pub(super) fn read_clipboard() -> Result<ClipboardSnapshot, ClipboardError> {
     let pasteboard = NSPasteboard::generalPasteboard();
     let mut snapshot = ClipboardSnapshot::default();
 
     let uti = NSString::from_str(DEVICE_LIST_UTI);
-    if let Some(data) = unsafe { pasteboard.dataForType(&uti) } {
+    if let Some(data) = pasteboard.dataForType(&uti) {
         let bytes = data.to_vec();
         if let Ok(device) = serde_json::from_slice(&bytes) {
             snapshot.device = Some(device);
         }
     }
 
-    // 文件 URL：与写入对称，走 `readObjectsForClasses:options:`（`propertyListForType`
-    // 对 `writeObjects:` 写出的条目不可靠）。
+    // 文件 URL 与写入对称，按对象而非属性列表读取。
     let classes: [&AnyClass; 1] = [NSURL::class()];
     let class_array = NSArray::from_slice(&classes);
     if let Some(objects) = unsafe { pasteboard.readObjectsForClasses_options(&class_array, None) } {
         for item in objects.iter() {
             if let Some(url) = item.downcast_ref::<NSURL>() {
-                if let Some(path) = unsafe { url.path() } {
+                if let Some(path) = url.path() {
                     snapshot.host_paths.push(path.to_string());
                 }
             }
@@ -120,6 +120,7 @@ pub(super) fn read_clipboard() -> Result<ClipboardSnapshot, ClipboardError> {
 
 #[cfg(test)]
 mod tests {
+    use super::DEVICE_LIST_UTI;
     #[test]
     fn device_list_uti_is_namespaced() {
         assert!(DEVICE_LIST_UTI.starts_with("com.yohu."));
