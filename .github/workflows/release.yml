@@ -48,6 +48,21 @@ jobs:
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      - name: 产品版本单源
+        run: node scripts/check-version-source.mjs
+
+      - name: 产品身份单源
+        run: node scripts/check-identity-source.mjs
+
+      - name: 发布 tag 与 Cargo 版本一致
+        shell: pwsh
+        run: |
+          $meta = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json)
+          $expected = ($meta.packages | Where-Object { $_.name -eq "yohu-adbtools" }).version
+          if ($env:GITHUB_REF_NAME -ne "v$expected") {
+            throw "发布 tag=$env:GITHUB_REF_NAME 与 Cargo 版本=$expected 不一致"
+          }
+
       - name: Rust 缓存
         uses: swatinem/rust-cache@v2
 
@@ -103,13 +118,23 @@ jobs:
         if: matrix.kind == 'nsis'
         shell: powershell
         run: |
+          $meta = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json)
+          $expected = ($meta.packages | Where-Object { $_.name -eq "yohu-adbtools" }).version
+          $binary = Get-ChildItem -Path target, app -Recurse -Filter "YohuAdbTools.exe" -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $binary) { throw "未找到主程序 YohuAdbTools.exe" }
+          $actual = $binary.VersionInfo.ProductVersion.Trim()
+          if ($actual -ne $expected) {
+            throw "主程序 PE 版本不一致：$actual，Cargo workspace=$expected"
+          }
           $setup = Get-ChildItem -Path target, app -Recurse -Filter "*setup.exe" -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match '[\\/]bundle[\\/]nsis[\\/]' } |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
           if (-not $setup) { throw "未找到安装包产物" }
-          if ($setup.Name -notmatch '^YohuAdbTools_\d+\.\d+\.\d+_x64-setup\.exe$') {
-            throw "NSIS 文件名不符合约定：$($setup.Name)"
+          $expectedName = "YohuAdbTools_${expected}_x64-setup.exe"
+          if ($setup.Name -ne $expectedName) {
+            throw "NSIS 文件名版本不一致：$($setup.Name)，期望 $expectedName"
           }
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
           Copy-Item $setup.FullName (Join-Path dist-release $setup.Name) -Force
@@ -120,11 +145,13 @@ jobs:
         if: matrix.kind == 'deb'
         run: |
           set -euo pipefail
+          expected="${GITHUB_REF_NAME#v}"
           deb="$(find target app -path '*/bundle/deb/*.deb' -type f | sort | tail -n 1)"
           if [[ -z "$deb" ]]; then echo "未找到 .deb" >&2; exit 1; fi
           base="$(basename "$deb")"
-          if [[ ! "$base" =~ ^YohuAdbTools_[0-9]+\.[0-9]+\.[0-9]+_amd64\.deb$ ]]; then
-            echo "deb 文件名不符合约定：$base" >&2
+          expected_name="YohuAdbTools_${expected}_amd64.deb"
+          if [[ "$base" != "$expected_name" ]]; then
+            echo "deb 文件名版本不一致：$base，期望 $expected_name" >&2
             exit 1
           fi
           mkdir -p dist-release
@@ -135,17 +162,19 @@ jobs:
         if: matrix.kind == 'dmg'
         run: |
           set -euo pipefail
+          expected="${GITHUB_REF_NAME#v}"
           dmg="$(find target app -path '*/bundle/dmg/*.dmg' -type f | sort | tail -n 1)"
           if [[ -z "$dmg" ]]; then echo "未找到 .dmg" >&2; exit 1; fi
           base="$(basename "$dmg")"
           arch="$(uname -m)"
           case "$arch" in
-            arm64|aarch64) expect_re='^YohuAdbTools_[0-9]+\.[0-9]+\.[0-9]+_aarch64\.dmg$' ;;
-            x86_64) expect_re='^YohuAdbTools_[0-9]+\.[0-9]+\.[0-9]+_x64\.dmg$' ;;
+            arm64|aarch64) arch_suffix='aarch64' ;;
+            x86_64) arch_suffix='x64' ;;
             *) echo "未知 macOS 架构：$arch" >&2; exit 1 ;;
           esac
-          if [[ ! "$base" =~ $expect_re ]]; then
-            echo "dmg 文件名不符合约定（arch=$arch）：$base" >&2
+          expected_name="YohuAdbTools_${expected}_${arch_suffix}.dmg"
+          if [[ "$base" != "$expected_name" ]]; then
+            echo "dmg 文件名版本不一致（arch=$arch）：$base，期望 $expected_name" >&2
             exit 1
           fi
           mkdir -p dist-release

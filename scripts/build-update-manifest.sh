@@ -4,10 +4,10 @@
 #
 # Usage:
 #   bash scripts/build-update-manifest.sh \
-#     --version 0.1.3 --tag v0.1.3 --out update-manifest.json \
-#     --asset windows-x86_64=/path/YohuAdbTools_0.1.3_x64-setup.exe \
-#     --asset linux-x86_64=/path/YohuAdbTools_0.1.3_amd64.deb \
-#     --asset darwin-aarch64=/path/YohuAdbTools_0.1.3_aarch64.dmg
+#     --version X.Y.Z --tag vX.Y.Z --out update-manifest.json \
+#     --asset windows-x86_64=/path/YohuAdbTools_X.Y.Z_x64-setup.exe \
+#     --asset linux-x86_64=/path/YohuAdbTools_X.Y.Z_amd64.deb \
+#     --asset darwin-aarch64=/path/YohuAdbTools_X.Y.Z_aarch64.dmg
 set -euo pipefail
 
 OWNER="${OWNER:-yohurm}"

@@ -2,18 +2,29 @@
 # Usage: powershell -ExecutionPolicy Bypass -File scripts/verify-update-e2e.ps1 [-InstallOverlay]
 param(
     [switch]$InstallOverlay,
-    [string]$Setup = (Join-Path $PSScriptRoot "..\target\release\bundle\nsis\YohuAdbTools_0.1.1_x64-setup.exe"),
-    [string]$ExpectRemote = "0.1.2"
+    [string]$Setup = "",
+    [string]$ExpectRemote = ""
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "verify-lib.ps1")
 
+if ([string]::IsNullOrWhiteSpace($Setup)) {
+    $Setup = Get-ChildItem (Join-Path $repoRoot "target\release\bundle\nsis") -Filter "*setup.exe" -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+}
+if ([string]::IsNullOrWhiteSpace($Setup)) {
+    throw "未指定 -Setup，且 target\release\bundle\nsis 下没有安装包"
+}
+if ([string]::IsNullOrWhiteSpace($ExpectRemote)) {
+    throw "必须显式指定 -ExpectRemote，避免把历史版本误当成更新目标"
+}
+
 $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Git\\usr\\bin' }) -join ';'
 
 if (-not (Test-Path $Setup)) {
-    throw "Missing installer: $Setup (run tauri build for 0.1.1 first)"
+    throw "Missing installer: $Setup (run scripts/build-release.ps1 first)"
 }
 
 if ([string]::IsNullOrWhiteSpace($ProductDataDir)) { $ProductDataDir = "YohuAdbTools" }

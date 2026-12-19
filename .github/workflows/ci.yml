@@ -25,6 +25,12 @@ jobs:
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      - name: 产品版本单源
+        run: node scripts/check-version-source.mjs
+
+      - name: 产品身份单源
+        run: node scripts/check-identity-source.mjs
+
       - name: 开发构建磁盘预算（ADR-v6-053）
         run: node scripts/check-cargo-profile.mjs
 
@@ -92,6 +98,12 @@ jobs:
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      - name: 产品版本单源
+        run: node scripts/check-version-source.mjs
+
+      - name: 产品身份单源
+        run: node scripts/check-identity-source.mjs
+
       - name: 开发构建磁盘预算（ADR-v6-053）
         run: node scripts/check-cargo-profile.mjs
 
@@ -156,6 +168,12 @@ jobs:
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      - name: 产品版本单源
+        run: node scripts/check-version-source.mjs
+
+      - name: 产品身份单源
+        run: node scripts/check-identity-source.mjs
+
       - name: 开发构建磁盘预算（ADR-v6-053）
         run: node scripts/check-cargo-profile.mjs
 
@@ -218,6 +236,12 @@ jobs:
 
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
+
+      - name: 产品版本单源
+        run: node scripts/check-version-source.mjs
+
+      - name: 产品身份单源
+        run: node scripts/check-identity-source.mjs
 
       - name: 开发构建磁盘预算（ADR-v6-053）
         run: node scripts/check-cargo-profile.mjs
@@ -293,6 +317,12 @@ jobs:
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
+      - name: 产品版本单源
+        run: node scripts/check-version-source.mjs
+
+      - name: 产品身份单源
+        run: node scripts/check-identity-source.mjs
+
       - name: 开发构建磁盘预算（ADR-v6-053）
         run: node scripts/check-cargo-profile.mjs
 
@@ -367,6 +397,12 @@ jobs:
 
       - name: Rust 工具链
         uses: dtolnay/rust-toolchain@stable
+
+      - name: 产品版本单源
+        run: node scripts/check-version-source.mjs
+
+      - name: 产品身份单源
+        run: node scripts/check-identity-source.mjs
 
       - name: 开发构建磁盘预算（ADR-v6-053）
         run: node scripts/check-cargo-profile.mjs

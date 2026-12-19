@@ -1,6 +1,6 @@
 ﻿# 把已有 NSIS 安装包挂到 GitHub Release（本机上传，CI 请走 .github/workflows/release.yml）。
 # 用法：
-#   powershell -ExecutionPolicy Bypass -File scripts/publish-github-release.ps1 -Tag v0.1.1
+#   powershell -ExecutionPolicy Bypass -File scripts/publish-github-release.ps1 -Tag vX.Y.Z
 # 前置：
 #   1. gh auth login（Fine-grained PAT：仅本仓 Contents Read and write）
 #   2. 已有 target\release\bundle\nsis\*setup.exe（scripts\build-release.ps1）
@@ -17,7 +17,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $nsisDir = Join-Path $repoRoot "target\release\bundle\nsis"
 
 if ($Tag -notmatch '^v\d+\.\d+\.\d+$') {
-  throw "Tag 必须是 vX.Y.Z，例如 v0.1.1"
+  throw "Tag 必须是 vX.Y.Z"
 }
 
 $setup = Get-ChildItem $nsisDir -Filter "*setup.exe" -ErrorAction SilentlyContinue |
