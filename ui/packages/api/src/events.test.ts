@@ -1,5 +1,5 @@
 /**
- * 事件订阅：listen 失败立即 reject；负载原样转发。
+ * 事件订阅：listen 失败回退为 no-op 解绑；负载原样转发。
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,12 +32,13 @@ describe("on() 订阅", () => {
     expect(got).toBe(unlisten);
   });
 
-  it("listen 失败立即 reject", async () => {
+  it("listen 失败回退为 no-op 解绑", async () => {
     const ipcDown = new Error("ipc down");
     vi.mocked(listen).mockRejectedValueOnce(ipcDown);
 
-    await expect(onDevicesChanged(() => {})).rejects.toThrow("ipc down");
+    const unlisten = await onDevicesChanged(() => {});
     expect(vi.mocked(listen)).toHaveBeenCalledTimes(1);
+    expect(unlisten()).toBeUndefined();
   });
 
   it("原样转发已是 AppEvent 的负载", async () => {
