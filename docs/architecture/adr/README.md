@@ -52,9 +52,9 @@
 | [046](ADR-v6-046.md) | 日志解耦与 `/` Tag 缺陷 | **已采纳：** 解析层用第一个 `/`；采集服务/工作区/采集客户端单一职责；删死双轨 |
 | [047](ADR-v6-047.md) | 日志深层架构 | **已采纳：** 状态机闭合、数据链路闭环、单一数据源；P0/P1 清零 |
 | [048](ADR-v6-048.md) | 日志消费投影 | **已采纳（S1 落地）：** 连续 seq 游标 + 单一对账原语 + 空洞自愈；删 `bumpPage` 双代际；S2/3 收敛 reducer |
-| [049](ADR-v6-049.md) | 日志实时取数 | **已采纳：** 环为唯一数据源；`log/hits` 退化为水位信号；UI 用 `log.range` 按 seq 游标拉取（P1-1 已被 050 取代） |
+| [049](ADR-v6-049.md) | 日志实时取数 | **历史迁移依据：** 环为唯一数据源；水位事件保留；UI 原始 `log.range` 主链已由 050 取代 |
 | [050](ADR-v6-050.md) | 日志数据面视口化 | **已采纳：** core 侧 `log.query` 过滤分页；UI 只持视口窗口；删全量文档/三份正文/旧审查文档 |
 | [051](ADR-v6-051.md) | 文件页剪贴板 | **已实施（P0–P3）：** 一条载荷两种通道（系统格式 + 私有 `YohuDeviceFiles`）；UDMF 对齐（一 Record 多 Entry、小数据直写、退出前 3s 提交）；设备内 `cp -R`/`mv` 直搬、跨设备才过本机；粘贴任务中心一条；冲突默认改名；虚拟文件源抽 `vfiles/` |
-| [052](ADR-v6-052.md) | 投屏交互 | **已实施（core+壳）：** `mirror.input` 一帧一包；鼠标语义（右键/中键/滚轮）；键盘两路；设备↔本机文本剪贴板（autosync + `SET_CLIPBOARD`，`paste=false` + 转发 `Ctrl+V`）；系统剪贴板复用既有 `clipboard/` 单 owner；UI 手势与设置开关待接 |
+| [052](ADR-v6-052.md) | 投屏交互 | **已实施（core+壳+UI）：** `mirror.input` 一帧一包；鼠标语义（右键/中键/滚轮）；键盘两路；设备↔本机文本剪贴板（autosync + `SET_CLIPBOARD`，`paste=false` + 转发 `Ctrl+V`）；系统剪贴板复用既有 `clipboard/` 单 owner |
 | [053](ADR-v6-053.md) | 开发构建磁盘预算 | **已实施（2026-12-15）：** 根 `Cargo.toml` dev profile `debug="line-tables-only"` + `incremental=false` + `[profile.dev.package."*"] debug=false`；`scripts/check-cargo-profile.mjs` 钉 CI |
 | [054](ADR-v6-054.md) | 投屏粘贴 v7 | **已接受（2026-12-15）：** 键盘归属单一真源（`document.activeElement`）+ 剪贴板内容→能力→计划→执行五层管道；P0 键盘归属已实施，P1–P4 设计定稿（[投屏粘贴-v7.md](../投屏粘贴-v7.md)） |

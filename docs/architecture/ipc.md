@@ -109,7 +109,7 @@ App onMount bindIpc()（listen 已可用）→ 各 store 订阅
 
 RingBuffer seq 单调；Batcher 聚合为设备水位信号（`log/appended`），有界 mpsc 满则丢信号不丢环；UI 持 seq 游标，按水位调用 `log.query` 从环过滤分页补齐（ADR-v6-049）。
 
-**导出：** `log.export` 读环（`seq >= from_seq` + domain 过滤），仅用户操作落盘。首次/换过滤/恢复统一走 `log.query` 按游标拉环，不再有 `log.window.bind` / `log.replay`（ADR-v6-046/049）。
+**日志：** `log.export` 只在用户操作时读环并按 domain 过滤落盘。首次、换过滤、恢复、实时增量和滚动分页统一走 `log.query`。`log.range` 只保留低层诊断读取，不参与 UI 视口主链（ADR-v6-050）。
 
 **投屏帧：** 不进 JS。`yohu-mirror::FramePipe` 有界 8 帧，sticky 最后一份 config（先丢 delta，不丢 config）；**呈现线程 `try_recv` 直取**，禁止再泵进无界通道。满则丢待发帧，不影响设备 TCP。`mirror.start` 只传 `serial/control/connection/session_quality_touched`。
 

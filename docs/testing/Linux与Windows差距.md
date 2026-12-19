@@ -1,52 +1,42 @@
 # Linux 与 Windows 产品对齐
 
-对照的是已经交付的 Windows 行为，不是把 Win32 调用原样搬过来。Linux 能走同一套 UI 和同一套舞台几何的，跟 Windows 对齐。Windows API 在 Linux 上不存在时，用已经接受的 Linux 替换（ADR-v6-043 / ADR-v6-042），不另起一套产品。
+本文记录当前实现的跨平台边界。共享业务链路由同一套 Rust core、Tauri 壳和 YoUI 模块提供，平台代码只承担窗口、呈现、剪贴板、拖出和安装器差异。日期为 2026-12-19。
 
-本轮在 `cursor/linux-support-c999` 上改代码，不新开 PR，不合入 `main`。
+## 共享链路
 
-## 已经对齐
+| 模块 | 共享架构 |
+| --- | --- |
+| 设备 | `yohu-adb` 扫描目录，`DeviceStatusHub` 提供运行时状态 |
+| 日志 | 每设备一路 logcat，设备环是唯一正文源，`log/appended` 水位通知，UI 视口使用 `log.query` 过滤分页 |
+| 文件 | `yohu-files` 负责安全根、浏览、变更和传输，模块只做状态投影 |
+| 终端 | `terminal_eval` 和 `group_runs` 负责命令拆分、组编排、取消和结果归并 |
+| 投屏 | `yohu-mirror` 负责 scrcpy 协议，壳负责原生呈现，模块负责输入语义和会话状态 |
+| 设置与更新 | `settings_apply`、`update_runs` 和对应 core crate 负责校验、持久化、下载和终态 |
 
-这些表面是同一套 Solid / YoUI，或本分支已经按 Windows 舞台几何改过。核对清单里的通过行仍然有效，这里不重写。
+模块不按操作系统复制第二套业务实现。UI 不直接读取平台 API，平台差异经壳服务或 `@yohu/api` 契约进入模块。
 
-| 模块 | 对齐点 |
-|------|--------|
-| 投屏舞台（稳态） | 子窗口盖住 avail。可见卡片是 contain。卡片外是窗口 canvas `#F1F3F5` / `#191A1C`。圆角、内缩描边、暂停时的图标井和「已暂停」文案画在卡片上。画面画在最终 dest |
-| 投屏出画 | 有 H.264 VLD 走 libva；没有则 dlopen Cisco OpenH264。`mirror/painted` 之后截图和设备键解锁。`probe().id` 仍是 `vaapi` |
-| 投屏控制 | 指针穿透子窗口，仍走 `mirror.pointer`。暂停、面板内全屏、返回、音量、电源、亮度与 Windows 同一套按钮 |
-| 文件 | 缺目录是「没有这个目录」加「重新读取」，不是空文件夹。已有行时刷新失败保留行并 toast。拖入走 `tauri://drag-*`。删除和新建走 SafetyRoot |
-| 设备卡片 | `devices -l` 是目录源。型号、Android 版本、电量来自同一状态 Hub |
-| 终端 | 统一 `>>>` / `<<<` 块、命令库、占位符、纸飞机发送。快捷键是 Ctrl，不是 Win 键 |
-| 日志 | 每设备一路 logcat、过滤、暂停、溢出回补。消费端过滤在 UI |
-| 设置 | 主题、密度、生效徽章、OpenH264 开关、关于页版本和日志路径 |
-| Toast / 菜单 | `YoToast`。右键菜单在壳的 Host，页面 `contextmenu` 被吃掉 |
-| 打包 | `.deb` 装到 `/usr/bin` 与 `/usr/lib/YohuAdbTools/tools/`。数据家园 `~/.local/share/YohuAdbTools`。检查更新认 `linux-x86_64`，安装用 `xdg-open` 打开 deb |
+## 平台差异
 
-## 本轮补上的差距
+| 能力 | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| 原生呈现 | Media Foundation、D3D11、HWND | VideoToolbox、NSView | GTK/X11 呈现，OpenH264 可按设置单独下载 |
+| 系统剪贴板 | OLE owner | NSPasteboard owner | GTK/桌面剪贴板接口 |
+| 文件拖出 | 已实现 | 已实现 | 按 ADR-v6-042/043 保持不支持 |
+| 安装与更新 | NSIS per-user 覆盖安装 | DMG 打开 | deb 交给系统安装器 |
+| 启动窗口 | `native_splash` | 原生窗口启动流程 | `window_boot`，工作台 hydrate 后显示 |
 
-Windows 占用卡片在 Fill→Dest 用 `MotionSpec::SpatialPanel`（300ms standard），Dest→Fill 用 `SpatialEnter`（350ms decel）。同 kind 且目标没变时，进行中的插值不被取消。画面始终画在最终 dest，描边和铬跟插值中的 clip。
+投屏画面始终由原生呈现面承载。UI 只提交可用区域和控制事件，不能在 CSS 中重做平台呈现几何。Linux 没有 Windows 的 HWND 和 DComp，因此只替换承载层，保持 `Stage.dest()`、输入世代和会话生命周期契约一致。
 
-Linux 在舞台铬对齐之后仍是一拍切到 contain。本轮让 GTK 子窗口按同一条 `ease_at` 采样卡片：Fill↔Dest 从当前看到的盒子起跳，Follow 且目标不变则留着原动画。重绘间隔复用 `PRESENT_SPIN_STEP`（50ms）。`gtk-enable-animations` 关掉时直接落在终点，对应 Windows 的 `motion_allowed()`。
+## 验收边界
 
-单测锁住：Fill→Dest 从 settled 起跳且规格是 SpatialPanel；Dest→Fill 规格是 SpatialEnter；Follow 目标不变保留动画，目标变了则停；播完采样等于 dest。
+代码级验证统一执行以下命令。
 
-ATD（`yohu_atd34`，`-accel off`，没有 `/dev/dri`）上两路会话都打出 `704×661 → 372×661`、300ms，以及停止时 `369×656 → 704×656`、350ms。稳态两侧仍是窗口 canvas `#F1F3F5`。停止后第一张白卡片约 383px 宽，角上仍是 canvas；随后洞高差了 5px，Follow 改目标，卡片铺满洞。这和 Windows「Follow 且目标变了就不插值」一致。出画仍是 OpenH264，`.deb` 里没有这份 `.so`。
+```text
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+pnpm -C ui run typecheck
+pnpm -C ui run lint
+pnpm -C ui run test -- --run
+```
 
-## 有意保留的差异
-
-这些不是漏改。改它们要么违反已接受的 ADR，要么 Windows API 在 Linux 上没有对应物，而产品已经选了替换。
-
-| 项 | Linux 现状 | 为什么留着 |
-|----|------------|------------|
-| 拖出 | `DndError::Unsupported`，toast「拖出仅支持 Windows 与 macOS」 | ADR-v6-043 / 042 写明拖出仍不交付 |
-| HEVC | `probe().hevc` 保持 `false`。USB 默认 `h265` 时，只发 HEVC 的手机会没有画面 | ADR-v6-042：查到 HEVC Main 也不提交，直到有能交画面的解码器。本机 ATD 会话是 H.264 |
-| 解码库 | 不链 FFmpeg / libavcodec / GStreamer / libyuv。OpenH264 的 `.so` 不进 `.deb` | ADR-v6-042。缺文件时洞文案说明要单独下载 Cisco 二进制 |
-| Wayland DMA-BUF | 呈现是 X11 GDK 子窗口 + cairo。有 VA 表面时 `vaPutSurface` 不吃 cairo 圆角裁剪 | ADR-v6-042 把 DMA-BUF 放在同一子控件之后，不作为这一步的前提 |
-| 启动闪屏 | 没有 GDI / `native_splash`。主窗等到工作台 hydrate 再显示 | 闪屏是 Windows 窗口。Linux 用现有 `window_boot` |
-| 安装根口径 | 目录函数 `app_install_root` 在 Linux 上是 `~/.local/opt/YohuAdbTools`。发出的 `.deb` 实际在 `/usr/bin` | ADR-v6-031。关于页各系统都不展示 `install_dir`。不在没有新 ADR 时改安装根 |
-| 静默覆盖安装 | Linux 更新不跑 NSIS `/S`。打开 deb 交给用户 | 没有对应的 per-user 覆盖安装器 |
-| 更新通道名 | 关于页是 `yohurm/Windows-YoADBTools` | 这是真实的 GitHub 仓库名，不是把 Linux 指去 Windows 安装包 |
-| 动效开关 | 读 GTK `gtk-enable-animations`，不读 `SPI_GETCLIENTAREAANIMATION` | Windows SPI 在 Linux 上不存在 |
-
-## 本轮没有改、也还没在这台机器上重新点过的
-
-文件、终端、日志、设置、设备卡片的通过行以核对清单里已有的 ATD 记录为准。本轮没有为它们再走一遍无障碍树。WebKitGTK 标题栏拖动没有单独再测。
+真实 Explorer/Finder 往返、真实输入框投屏粘贴、Linux/macOS 原生呈现、OpenH264 下载和安装器行为需要对应平台设备验收。代码审查不能替代这些实机步骤。

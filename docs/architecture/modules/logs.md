@@ -1,80 +1,134 @@
 # 模块：日志分析
 
-> **现行数据面（2026-11-23，ADR-v6-050，取代下方历史描述）：** 日志数据面为**视口化**——core `log.query` 做过滤分页（forward/backward + has_more），UI 每窗口只持视口窗口（≤ `WINDOW_MAX`=2000），实时按 `log/appended` 水位增量 `catchUp`、滚动 `loadOlder/loadNewer` 分页、换过滤从环尾重建窗口；过滤执行在 core（表达式由 UI 下发）。下方涉及 `log/hits`、全量 `log.range` 文档、`log.window.bind`、`visible=全量文档` 的段落均为历史，不再作为实现依据。
+> 当前实现以 ADR-v6-050 为准。本文只描述已经落地的视口架构，历史设计不作为实现依据。
 
-- 能力：`yohu-logsrv` — 每设备一路 logcat（`-v long,uid,year` + 组装器：一条 logd 记录 = 一条 `LogLine`，`msg` 可含硬 `\n`）。头语法只认 AOSP `FORMAT_LONG`：`[ time uid pid:tid L/tag ]`（`uid` 是打印机的 `%5s:`/`%5d:`，与 `pid:tid` 连成 `uid:pid:tid`）。AS `LogcatHeaderParser` 只覆盖无 uid 的 `pid:tid`；本层扩展 `year`/`uid`/时区，TID 支持十六进制（`Integer.decode`）。组装对照 `LogcatMessageAssembler`：系统行不冲刷未闭合记录；仅在有正文时闭合上一条；正文经 `StackTraceExpander` 展开 `... N more`。**头解析的级别/Tag 分隔用第一个 `/`**（`rest = <ids> <LEVEL>/<tag>`，`ids` 不含 `/`；Tag 可含 `/` 如 `I/OkHttp/4.9.0`）——用 `rfind('/')` 会把 Tag 内 `/` 当分隔符、整头解析失败并被当正文吞进上一条（时间卡在后面 / 丢记录）。未知单字符字母优先级归一到 `'?'`。槽位 Empty/Starting/Live/Stopping + generation（ADR-v6-016）；采集服务拆 `CaptureSlots`（槽位机，含 capture/index/batch 三路句柄 join）/`RingStore`（环）/`LogExporter`（环上过滤导出）/`ProcessIndexService`，`CaptureService` 只组合转发（ADR-v6-046）。
-- **时间戳：** 解析边界经 domain `canonicalize_datetime` 收到 `YYYY-MM-DD HH:mm:ss.SSS`（`LogLine.ts` 原文）。清单 / 复制按设置 `log_time_format` 投影（默认 `datetime_millis` = 完整墙钟；可选 `datetime` / `time_millis` / `time`）。导出仍用 `formatLogLine` testdata 原文。禁止再裁成 `MM-DD`
-- 过滤：匹配内核在 domain `log_filter` + `@yohu/api` `log-filter`（`testdata/log_filter.json`）。模块 `filter.ts` 只做级别钮 / Tag Chip / 会话形状，并用 `sessionWire` 把会话字段送进 `@yohu/api` 的 `toWireFilter`；导出同一把，模块不再另算 `pidSet`。可见区逐行只走 `matchesWireFilter`，不另写一套级别、Tag 或范围判断。级别字母单源 `log_levels.json` ↔ `LEVELS`。CSS 键 `levelKey` 也在 `@yohu/api`，筛选钮与 Formatter 共用；Formatter 不 import `filter.ts`。`LogFilter.levels` 空 = 不限；非空 = 精确集合，禁止最低含以上。`tag_contains` 按逗号 / 分号 / `|` 拆多针，任一 OrdinalIgnoreCase **精确**命中（OR）；空或仅分隔符 = 不限。空白留在单个针内。无正则。逗号提交后前一针走 `YoChip`（写入盒 flex 行，关闭走库内 `DismissMark` / `.yohu-recipe-dismiss`；禁止 Tag 槽嵌套横条、禁止模块再画关钮）
-- **级别钮：** 独立多选走 `YoSegmentedButton` `type=capsule` `multiple` `size=sm`。未选字色 `item.ink=var(--yohu-level-*)`；选中填 `item.fill=var(--yohu-level-*)`。模块禁止自造 Corner+flush Button，禁止点库内部 class。禁止 CSS 再列 V–F 映射
-- **清单编辑器（三件套，对照 AS `logcat/messages/`）：** `formatMessages` 批内维护 `previousTag` / `previousPid`（`MessageFormatter`）；`formatMessage` 列序 `TimestampFormat` → `UidFormat`（扩展）→ `ProcessThreadFormat` → `TagFormat` → `AppNameFormat` → `LevelFormat` → 消息。`hideDuplicateTag` / `hideDuplicateApp` 对照 AS（STANDARD 默认关）。空 Tag = `<no-tag>`；FATAL（`F`）级别列显示 `A`。`softWrap` 对照 `MessageFormatter`：关 = `\\n` + headerWidth 空格；开 = 裸 `\\n`。`LogDocument` 的 `append` 延续 duplicate 状态；`reload` / `evict` / `setOptions` 不变。`editor/view` 1 可视行 = 1 文档行。禁止 CSS hang / 表头 `1fr`。Formatter ↛ 显示模块；Document → Formatter。panel 只喂 `ViewRow[]`
-- **级别色：** Formatter 写入时只挂 range（`tone` / `box` / `style`），不是第二次 paint，也不是 View if/else。着色、选区、关键字、文档文本全量解耦：Document 每行一个文本节点；`editor/markup-model` 把 range 收成 ink/wash run；`markup-policy` 只命名 `::highlight`；`markup-registry` 把 run 登记到 `CSS.highlights`（无引擎则零操作，禁止 span 回退）；`editor/markup.css` 只给 `::highlight` 上字色。**BACKGROUND 几何**走 `editor/markup-wash`：对照 Logcat `LevelFormat.accumulate(" L ", key)` → `TextAccumulator` `[start,end)` → `DocumentAppender.markupModel.addRangeHighlighter(..., HighlighterTargetArea.EXACT_RANGE)`。Editor 用同一把 `charWidth` 画字和底；Yohu 把 `[from,to)` 写成该行文本节点的 `--yohu-wash-image/size/position`，CSS `1ch` 就是这个节点的字符格。`" L "` 三格等宽、字母在中间格。切窗口只换 Document 与本行 CSS 变量。禁止第二棵 `.yohu-logs__wash`、禁止表头 `chPx` 冒充文档格、禁止量 Range / `getBoundingClientRect`。Blink `::highlight { background }` 是墨水盒，不是编辑器 BACKGROUND，禁止用它冒充级别块。身份在 `@yohu/api` `log-color-scheme` 目录（`log_color_scheme`，立即，默认 `yohu`）。Yohu 色值在 `tokens/colors.ts`；官方 AS Logcat V2 在 `tokens/logcat.ts`。级别是官方 LevelFormat：`" L "`（3ch 着色）+ 1 个未着色空格。Yohu：tag / msg 共用 `--yohu-level-*` ink；**已知级别一律 wash**（对照 Logcat `TextAttributes.BACKGROUND`，字母 `--yohu-fg-on`、底 `--yohu-level-*`，与筛选格反色同一配方），`bar=level`。Logcat：各级 level 都是 wash 字母底；`bar=none`；时间/进程无色键；Tag `abs(Java hashCode) % 80`。禁止按 range 拆 span 盒、禁止 `display: contents` 冒充合并、禁止选区 abs 带 / 级别加粗冒充色块。清单行高 `dataRowHeight()` = `--yohu-row-height`。筛选钮仍走 `--yohu-level-*`。解析失败（`level=?`）整行只有消息。禁止 `--yohu-level-f-bg`、社区紫 Assert、模块再列 V–F hex、`data-tint-msg`
-- **检索焦点：** 关键字走 `YoSearch` `inputRef`。禁止宿主 `querySelector("input")`。有查询即亮描边（库内 `active`）。禁止模块点 `.yohu-search` 改铬 token。命中是 `highlight.ts` 文档偏移，View 登记 `::highlight(yohu-log-mark)`。禁止 DOM `<mark>` / `.yohu-logs__mark` 拆盒
-- **清单选字：** 手势与绘制都是原生 Selection。`YoVirtualList` `tone=document` 未开 listbox 走 `data-layout=flow`（行在文档流，簇钉 origin 行顶），`::selection` 只用 `--yohu-doc-sel` 铺底，不改字色。着色走 `::highlight`，禁止再叠 `.yohu-doc-sel` / `docSelBandStyle` ch 带，禁止透明 `::selection` 再另画一层。复制范围仍由 `editor/selection` `{seq,off}` 闭开读出。Ctrl+A = `selectAllChildren` + `pick === all` 整表文档，禁止 `.yohu-logs__row--picked` 整行洗底。禁止点 `__row`
-- 窗口 = 会话订阅（serial / capturing / starting / fromSeq）。**hold** = `capturing || starting`（`hold.ts` 唯一计数，只服务 IPC 引用）。该 serial 上 `foreignHoldCount==0` 才 `log.capture.start`；关窗/停采先 `unsubscribeSession` 去掉本窗 hold（冻可见区），`holdCount==0` 才 `stop`。禁止只数 `capturing`。切焦点不停其他设备
-- **采集槽位 ≠ 跟流工人：** core 槽位是采集意图（Empty/Starting/Live/Stopping + generation 令牌 + Batcher + 环 + 进程索引）。工人是一次 `adb logcat -v long,uid,year`（续流加 `-T <环末墙钟>`，AOSP 含该时刻）。工人退出 / IO 错误同世代重启，不清环、不发 Stopped。Stopped 只来自末 hold 的 `log.capture.stop`、设备掉线、Starting 放弃。对照 `LogCatReceiverTask`（shell 结束 ≠ 停采集）与 `LogcatCollector`（后台重连，掉线才停）
-- **UI store 分层（ADR-v6-041 / v6-046）：** 单向切片 `log-model ← device-projection ← session-lifecycle ← panel-projection ← follow-state ← workspace`；`workspace` 只装配 + 转发。`capture` 拆 `capture-orchestrator`（启停/世代对账）∥ `viewport-page`（页拉取代际）∥ `capture-subscriptions`（事件订阅），自身只装配 + 窗口命令。**IPC/store 禁止 import `@yohu/ui` 的 DOM 能力**：可见性监听归 View（`LogAnalyzerView` 调 `resumeVisible()`）。全文不进 JS。扇出只认 `capturing`。`closeSession` / `closeOthers` / `resumeFollow` 以 capture 为准。进程索引、世代、溢出按 serial 分桶（`device-projection` 单源）。命中索引在 Rust；信号计数由 UI 可见行派生。页宽常量 `LOG_PAGE_LINES` 已删除。**溢出/首次/换过滤统一走 `log.range` 按 seq 游标拉环**（ADR-v6-049），无 `log.window.bind` / `log.replay`。文档纯状态机在 `stream/log-window-reducer`（唯一实现：连续 seq 判定 + 空洞 `gap`），seq 对账原语在 `stream/seq`（ADR-v6-048）；`panel.ts` 只是其薄门面。**实时取数为「水位信号 + core 过滤分页视口」**：`log/appended{serial,last_seq}` 只报水位；UI 对每个在采窗口 `log.query` 增量取命中窗口（过滤在 core），滚动 `loadOlder/loadNewer` 分页；UI 不再持全量文档（ADR-v6-050）。
-- **新建窗口：** 包名检索走 `log.packageSnapshot`（`pm list packages` 已安装列表）；PID 检索走 `ps` 进程索引。进程索引仍只用于包名 PID 重绑，不是新建窗口的包名源。对话框 `YoDialog bodyOverflow="hidden"`，禁止点 `__body` / `:has`。设备与划分同一行：左 `YoSelect block`（主文案型号、次文案短号·连接），右 `YoSegmentedButton` hug（包名 / PID，轨 `YoCorner`）。禁止 `YoFormRow` 横排把 Select 收成胶囊，禁止再拆成两行。清单铬走 `YoCorner flex=fill`（槽 `flex-direction:column`），选中底由 `YoVirtualList` 默认 `tone=document` 单选 fill 自持。禁止模块再塞 `YoIndicator`，禁止 `tone=list`（不是文件表），禁止再 `border` + `overflow` 叠圆角。不走 `bodyLead`（确认句居中）。检索框同时是过滤和创建值：`YoSearch` Enter / 「创建」 / 行双击同一条 `create`。`workspace.createSession` 只加页签并激活，不自启采集；确认后 `onCreated` 走与页眉「开始采集」同一条 `beginCapture`（`processSnapshot` + `fromSeq=0` + 环补齐）。禁止只加页签不订窗。提交打 `YoLog`「新建窗口」，便于和 `log.capture.start` 对账
-- **显示面板（窗口文档）：** 窗口私有。唯一游标 `fromSeq`：序号能进索引 ⟺ 已登记 && `seq >= fromSeq` && 过滤命中。界面 `visible` 是过滤后的文档，上限 `buffer_capacity`，不是一屏。`log/hits` 的 `tail` 追加进文档；离开底部仍写入，视口不动，`pendingCount` 记新增条数。改过滤走 `log.window.bind`（环上重建索引，一次装入过滤后的全部命中）。未跟滚时这次换文档保留已有 `pendingCount`。**清空可见区** `discardView`：把 `fromSeq` 推过已见序号并重新登记，旧行不得再进索引。**空面板不能冻结**（`canFreezeFollow`）：没有已画行就没有底部，`detachFollow` 空操作。点开始订阅时强制跟滚，`log.window.bind` 把命中装进文档，滑块钉在末端。暂停只挡入文档，不挡索引计数。拖动只改文档可见行，不分页、不向环要页（`log.page` 已删除，ADR-v6-046）。**命中事件是增量，不得推进页代际（`viewport.bumpPage` 只在 `loadPage` 内部用）**；`applyPage` 按 seq 对账：以页末 seq 为水位，保留已画文档中 `seq > 页末 seq` 且命中当前过滤的行，其余以页为准——回补页与在途命中互不覆盖，杜绝丢行/重复。
-- **面板步骤：** 开始 = 跟尾闩上，把命中装进文档，滑块贴轨道末端，最后一行落在视口底。停止 = 采集停，文档留下，视口停在停止前的位置。再开始 = 新一代清环后文档从新命中长起，滑块仍钉在末端。拖动 = 拇指跟手，只改文档里的可见行，不向环要页。离开底部 = 只有手势松开跟尾；新行仍进入文档，条数记「条新日志」，视口不动；回到底部再闩上。测量到还没钉上不能松开跟尾。文档头被裁掉时，未跟尾的偏移退回同样的行。
-- 环：`buffer_capacity` 默认 100000，是唯一全文；掉线清该 serial 的 core 环与窗口索引，**不清已画出的页**
-- **导出（ADR-v6-021）：** `log.export` 扫该设备环：`seq >= fromSeq` 且 domain `log_filter_matches`。仅用户点导出时落盘。导出行文本走 domain `format_log_line` testdata，不驱动清单选区。默认目录：`export_default_path` 非空用设置值，否则 `paths.exports_dir()`；策略在 `capture_runs::export`，commands 只转发
-- **清单列：** 官方 STANDARD 默认 `headerWidth=100`（时间 24 + BOTH 12 + Tag 24 + AppName 36 + Level 4）。列序时间 → UID（扩展，默认关）→ ProcessThread → Tag → AppName → Level → 消息。默认 PID+TID 开（`%5d-%-5d `）。显示列读 `log_display_columns`。消息是 `line.msg` 原文，不加 `: `。标题栏走 `YoColFrame tone=document cellPad=none` + `LogColumnHeader`（`YoColRow` / `YoColHeader pad=none tone=document`），轨道 `headerColumns` / `logDocTrackTemplate(chPx)` 是探针 px，与 Format 同尺。文案单源 `@yohu/api` `LOG_DISPLAY_COLUMN_CATALOG`（消息列 `LOG_MESSAGE_COLUMN`，不进开关）。PID+TID 开时文档仍是一段 ProcessThread，表头拆成 PID / TID 两格。可拖列把 px 收成 `colChars`（只加不减官方下限）；级别与消息不可拖，级别 `split` 出 mark 列缝。clip 横滑时标题 `translateX(-inline)` 跟内容（`onOffset` 的 inline，不是视口 `scrollLeft`）；侧轨 gutter 跟 `data-gutter` 对齐。wrap 时表头消息列 `minmax(0, 1fr)`；clip 时 `max-content`。表头禁止 CSS `ch` 冒充轨道；级别 BACKGROUND 用文档文本节点的 `1ch`。禁止把 `1fr` / 列垫写进 Document，禁止行走 `YoColTrack`。Tag 默认宽是官方 `TagFormat.maxLength` 常数（23），加宽只活在会话、不进设置。`measureChPx` 给 wrap 算视口列数，给 clip 把文档 ch 换成 VL `contentWidth`，给表头轨道和拖条把 ch 换成 px
-- **长文本：** `log_line_layout` → `FormatOptions.softWrap`。`clip`（默认）= 官方 Soft-Wrap 关：hang 空格在 Document 里，无硬 `\n` 永不拆行，超宽底栏横滑。`wrap` = 官方 Soft-Wrap 开：文档零悬挂，续行第 0 列，视口软折。复制面 = Document.text（含 hang 空格）。禁止 CSS `--yohu-log-hang` / `--yohu-log-board`
-- **复制是清单文档（Family A）：** 载荷是 Document `text`（各 Format 尾空格都在字符串里，全部可选）。选区范围由 `editor/selection` `readDocSel` 读出，`copy.ts` 只序列化。可视续行经 `data-doc-from` 映回逻辑偏移。未挂载中间行用同一 `text` 补齐。禁止 `Selection.toString()` 当跨行唯一载荷。Ctrl+A = 整表文档。折叠徽章 `data-log-chrome` 不进文档。选字底走原生 `::selection` / `--yohu-doc-sel`，不改 ink。输入框选字仍走 `--yohu-text-sel` / `--yohu-text-sel-fg`
-- UI：`@yohu/module-logs`；轨 `singleRequired`；多窗口可绑不同设备
-- **页壳：** `YoPage` + `YoChrome` + `YoTabs` + `YoPanel overflow="hidden"`。页眉走库 `leading` / `actions[{key,node}]`（身份表 `logs-chrome-actions`：暂停 / 滞后徽章随采集进出）；开始/停止同一钮走 `YoSwap`。禁止模块自挂 Presence 补页眉。清单 `YoVirtualList` 自持滚轴（`state=on`，侧轨常驻），行号驱动（`lineScale` = 命中总数 / 页起点；钉底时滑块贴轨道末端，最后一行落在视口底），禁止再外包 `YoScroller`，禁止用全文高垫片。重命名会话 Dialog children 保持 `YoScroller state=on`。新建窗口包名/PID 名单仍默认 Auto。过滤条只走 `YoSegmentedButton` / `YoSearch` / `YoTextField`（Tag Chip 写入）/ `YoChip` / `YoBadge`，禁止自造 input/select/checkbox。新建窗口包名/PID 列表过滤走 YoSearch `searchDocuments`。过滤定义在 `filter.ts`，命中在 Rust；页内折叠在 `stack.ts`。模块 CSS 禁止 `overflow: auto` 产品条，禁止点 `__body`
-- **采集相只有一源：** Tab 圆点、状态行、空态只认窗口订阅 `capturing` / `starting`（`session-chrome` 只投影相；占流只认 `sessionHolds`）。`log/captureState` Stopped（`applyCaptureEvent` 只比 generation，只升不减）才 `unsubscribeSession` 该 serial 全部 hold 窗口——工人退出不发 Stopped。`confirmStart` 只退订本窗，禁止 `stopWindowsOn`。掉线置 generation=0，无 hold 则忽略过期事件。崩溃只要 `FATAL EXCEPTION`，ANR 只要 `ANR in` / `am_anr`（domain `log_signal` + `@yohu/api` `scanSignal`）；信号计数由可见面板 `ViewRow.signal` 派生，禁止改 Tab 色、禁止累计已裁掉的行
-- 状态行设备：型号 + Android 版本 + API（`DeviceSession.devices` + `deviceStatuses`），不拼 serial
-- 快捷键：Space / Ctrl+L / F / T / W / Tab
+## 模块边界
 
-### 设计后（清单文档）
+日志模块由四层组成。
+
+| 层 | 目录 | 唯一职责 |
+| --- | --- | --- |
+| 采集能力 | `core/yohu-logsrv` | 管理每设备采集槽位、logcat 跟流、批量器、进程索引和设备环 |
+| 壳编排 | `app/yohu-adbtools/src/capture_runs.rs`、`log_reads.rs`、`commands/log.rs` | 执行在线鉴权、采集任务账本、阻塞读调度、导出目录策略和 IPC 错误映射 |
+| IPC 门面 | `ui/packages/api` | 定义日志命令、事件和 wire 类型，转发 invoke/listen，不实现业务规则 |
+| UI 投影 | `ui/packages/modules/logs` | 管理会话、设备投影、跟随状态、视口分页和显示文档 |
+
+UI 模块只依赖 `@yohu/api` 与 `@yohu/ui`。core 不依赖 Tauri、DOM 或 UI 类型。
+
+## 证据链路
+
+### 采集与实时显示
 
 ```text
 adb logcat -v long,uid,year
-  → MessageAssembler（一条 logd 记录）
-  → LogLine.msg（可含 \\n）
-  → Timestamp / Uid / ProcessThread / Tag / AppName / Level / message
-  → TextAccumulator（Soft-Wrap 关写入 hang 空格）
-  → Document.append
-  → EditorView（1 文档行 = 1 可视行）
-  → serializeLogCopy(Document.text)
+  → yohu-adb DeviceShell
+  → yohu-logsrv MessageAssembler
+  → RingStore（每设备唯一正文源）
+  → Batcher
+  → AppEvent::LogAppended{serial,last_seq}
+  → @yohu/api onLogAppended
+  → capture-subscriptions
+  → capture-orchestrator / viewport-page
+  → log.query（core 过滤和分页）
+  → panel-projection / follow-state
+  → LogDocument / LogAnalyzerView
 ```
 
-禁止表格列垫、禁止 View 再调 formatMessage。
+`log/appended` 只携带设备环的最新序号，不携带正文。UI 收到水位后，以每个采集窗口的 `lastSeenSeq` 发起 `log.query`。过滤表达式由会话生成，过滤执行在 core，返回结果始终按序号升序排列。
 
-### 设计后（采集槽位）
+### 启停与世代
 
 ```text
-窗口 hold 0→1 → log.capture.start
-  → CaptureSlot Starting→Live（generation 令牌）
-  → Batcher + ProcessIndex（代际资源，不随工人重建）
-  → supervise_follow
-       attempt 子令牌 + adb logcat [-T last_ts]
-       FollowEnd::Exited / Error → 同世代重启（不清环、不 Stopped）
-       FollowEnd::Offline → release 槽位 Stopped
-       FollowEnd::Cancelled → stop() 收槽位 Stopped
-窗口 hold 1→0 → unsubscribeSession（capturing=false + 冻可见区）
-  → log.capture.stop → Stopping → 代际令牌 cancel → Stopped
-扇出：窗口索引追加序号 → `log/hits`（带新增正文）→ 写入 capturing 窗口的文档；跟尾才移动视口
+窗口 hold 从 0 变为 1
+  → log.capture.start
+  → CaptureSlots Starting → Live
+  → generation 绑定 capture、index、batch 三类句柄
+  → log/captureState running
+
+窗口 hold 从 1 变为 0
+  → unsubscribeSession
+  → log.capture.stop
+  → CaptureSlots Stopping → Empty
+  → log/captureState stopped
+  → CaptureRuns 关闭对应 (serial,generation) 任务
 ```
 
-### 设计后（export）
+同一设备只有一个采集槽位。已有 Live 槽位只返回 adopt。跟流进程意外退出时，同一世代重新跟流并保留环。设备掉线、显式停止或取消才释放槽位并发出 stopped。
+
+### 导出与诊断
+
+`log.export` 由 `capture_runs::export` 读取环快照并按 domain 过滤后落盘。`log.range` 是离线可用的低层原始环读取接口，只服务诊断和集成工具，不参与 UI 视口主链。UI 实时显示只使用 `log.query`。
+
+## core 组件职责
+
+- `slots.rs` 是采集槽位状态机和世代 owner。
+- `capture.rs` 组合槽位、环和进程索引，暴露 start、stop、status、query 与 export 所需能力。
+- `assembler.rs`、`parse.rs`、`stack_trace.rs` 将 logcat 流组装为一条 `LogLine`。正文可以包含硬换行。
+- `ring.rs`、`ring_store.rs` 管理每设备环、容量和快照读取。
+- `batch.rs` 只负责水位事件的批量发送，不复制正文到事件。
+- `index.rs` 维护进程索引，索引快照带 generation，迟到世代丢弃。
+- `export.rs` 只处理环过滤和文件写入。
+
+## 壳与 IPC 规则
+
+- `commands/log.rs` 只做 Tauri 参数边界、在线鉴权、服务转发和错误分类。
+- `capture_runs.rs` 是采集任务账本、环容量入口、默认导出目录和导出编排的 owner。
+- `log_reads.rs` 在 `spawn_blocking` 中执行环查询和原始范围读取，避免阻塞 Tauri 主线程。
+- `CaptureState`、`LogAppended` 和 `ProcessIndexSnapshot` 都带 serial。采集状态与进程索引都带 generation，UI 只接受当前或更高世代。
+- `LogQueryRequest` 的 `direction` 为 `forward` 或 `backward`。`has_more` 表示当前方向仍有命中，`ring_first_seq` 和 `ring_last_seq` 提供环边界。
+- IPC 错误经 `ipc_map` 映射为稳定分类码，设备进程、文件路径和系统错误原文不直接进入 UI 结果。
+
+## UI 投影职责
 
 ```text
-模块点导出 → invoke log.export
-  → commands/log 转发
-  → capture_runs::export（default_export_dir）
-  → CaptureService.export（环快照 + domain 过滤落盘）
+log-model
+  ← device-projection
+  ← session-lifecycle
+  ← panel-projection
+  ← follow-state
+  ← workspace
 ```
 
-## 深层架构（ADR-v6-047）
+- `device-projection` 按 serial 保存 generation、环边界、容量和离线状态。
+- `session-lifecycle` 管理窗口创建、关闭、重命名、复制和设备绑定。
+- `capture-orchestrator` 只负责启停和世代对账。
+- `capture-subscriptions` 只负责事件订阅和解绑。
+- `viewport-page` 只负责 `loadPage`、`catchUp`、`loadOlder`、`loadNewer` 四类查询。
+- `panel-projection` 将 `LogQueryPage` 投影为窗口行，并执行容量裁剪、去重和信号派生。
+- `follow-state` 只拥有 following、frozenThroughSeq、pendingCount 和 fromSeq。
+- `workspace` 只装配切片并转发窗口命令。
+- `LogAnalyzerView` 负责 DOM、可见性和原生 Selection。store 不导入 DOM API。
 
-- **采集相单 owner：** `capture-orchestrator` 的 `markStarting/markLive/markStopped` 唯一写 `capturing/starting`；`follow-state` 只写 `following/frozenThroughSeq/fromSeq`。
-- **世代：** `ProcessIndexSnapshot.generation` 必填；设备世代只升不减（`raiseDeviceGen`），status 对账不得写小；迟到索引快照丢弃。
-- **游标：** 删 `hitTotal/pageIndex/placePage`，滚动比例 = `visible.length`；`fromSeq` 由 `follow-state` 拥有；`frozenThroughSeq` 被 `applyAppend`（实现在 `stream/log-window-reducer`）消费；`docShift` 整替换归零、追加裁头累加；连续 seq 空洞由 reducer 返回 `gap`、投影层触发 `log.window.bind` 回补（ADR-v6-048）。
-- **信号：** core 不再算 `signals`；UI 由可见行派生 `signalCount`（唯一源）。
-- **容量：** 唯一 owner `RingStore.capacity`（`set_capacity` 下推所有环）；`RingBuffer` 只读镜像。
-- **导出：** 未登记 serial 报 `WindowNotRegistered`；快照上界固定在入口 `last_seq`。
-- **任务账本：** 键 `(serial,generation)`；`RunLedger` 墓碑原子化；`TaskCenter` 单 drainer 串行推送 + 终态回收。
-- **编辑器：** `colChars` 移出 `formatOptionsKey`（拖宽 end 提交）；`appNamesRevision` 进格式键；`rowChars` 与 VirtualList 同一内容盒宽；常量（级别/PID/Tag 档）单源。
-- **契约：** `LOG_PAGE_LINES` 已删除（真机测试用本地常量）；TS `formatLogLine`/`formatDateTimeFromMs` 删除；`matchesWireFilter` 为唯一公开匹配名。
+视口窗口有固定上限 `docCap(bufferCapacity)`。换过滤、首次开始和恢复从环尾使用 backward 查询。实时水位使用 forward 查询。向上和向下滚动分别使用 `loadOlder` 与 `loadNewer`。UI 不把整个设备环复制成全量文档。
+
+## 领域规则单源
+
+- 日志过滤只使用 `yohu_domain::log_filter` 与 `@yohu/api` 的 wire 镜像。`matchesWireFilter` 是 UI 唯一公开匹配入口。
+- 时间标准化使用 `canonicalize_datetime`，日志原始时间为 `YYYY-MM-DD HH:mm:ss.SSS`。
+- 日志级别、信号扫描、显示格式、颜色方案和文本解析均由 domain、protocol 或 testdata 提供单源，模块只做投影和控件状态。
+- 导出复用与会话相同的过滤表达式，不能在 UI 重新实现一套导出过滤。
+
+## 已移除的旧路径
+
+以下名称不属于当前主链，生产代码和现行文档不得重新引入。
+
+- `log/hits` 正文事件
+- `log.window.bind`、`log.window.release` 和 `log.replay`
+- UI 同步/异步双通路查询适配
+- 以 `buffer_capacity` 为上限的全量 UI 文档
+- `LOG_PAGE_LINES`、`pageFromQuery` 和 `pageSync`
+
+`log.range` 仍保留为低层诊断接口，这是 ADR-v6-050 明确保留的边界，不得把它重新接回 UI 实时显示。
+
+## 验证入口
+
+```text
+node scripts/check-core-deps.mjs
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+pnpm -C ui exec vitest run packages/modules/logs
+pnpm -C ui run typecheck
+pnpm -C ui run lint
+```
+
+架构变更需要同时更新本页、对应 ADR、IPC 类型和模块测试，不能只修改其中一层。
