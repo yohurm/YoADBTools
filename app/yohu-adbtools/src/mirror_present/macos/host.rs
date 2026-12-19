@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc as tokio_mpsc;
 use yohu_mirror::MirrorService;
-use yohu_protocol::{AppEvent, MirrorLayout, MirrorPointerPhase};
+use yohu_protocol::{AppEvent, MirrorLayout};
 
 use super::super::input::InputMachine;
 use super::super::present_beat::{

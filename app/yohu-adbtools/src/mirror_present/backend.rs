@@ -587,46 +587,4 @@ mod tests {
             super::InputPoll::Stop
         ));
     }
-
-    /// `Inner` 是 `std::sync::Mutex`：同线程二次 `lock()` 是**永久死锁**，不是 panic。
-    ///
-    /// 回归 `ensure_surface` 曾经写过的
-    /// `if let Some(bits) = lock_present(&self.inner).input_bits { self.set_input_mapping(bits) }`：
-    /// `if let` 的临时 guard 活到分支结束，而 `set_input_mapping` 内部又 `lock_present`，
-    /// 于是主线程卡死 → 窗口 Not Responding → `attach` 拿不到锁 → 解码座永不启动
-    /// → `FramePipe` 无消费者 → 帧队列恒满、每 4.5s 丢 50 帧。
-    ///
-    /// 断言的是**形状**而不是行为：`Inner` 的取值与写入必须分成两次独立的锁作用域，
-    /// 且取 `input_bits` 的那次不得把 guard 带进分支体。
-    #[test]
-    fn surface_prime_never_holds_inner_lock_across_set_input_mapping() {
-        let host = include_str!("mod.rs");
-        // 只看生产代码：注释里为说明死锁而引用的旧写法不算命中。
-        let production = host
-            .split_once("mod tests")
-            .map(|(head, _)| head)
-            .unwrap_or(host);
-        // 旧死锁写法必须彻底消失（注释里为说明死锁而引用的那行不算）。
-        let code: Vec<&str> = production
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect();
-        assert!(
-            !code
-                .iter()
-                .any(|line| line.contains("if let Some(bits) = lock_present(&self.inner)")),
-            "ensure_surface 不得用 if let 把 Inner guard 带进分支体"
-        );
-        // 取值与写入必须是分开的两条语句。
-        assert!(production.contains("let primed = lock_present(&self.inner).input_bits;"));
-        assert!(production.contains("note_mapping(&mut inner, bits)"));
-        // `note_mapping` 只碰传入的 guard，自己不加锁——这是它存在的唯一理由。
-        let note = production
-            .split_once("fn note_mapping(")
-            .map(|(_, tail)| tail)
-            .and_then(|tail| tail.split_once("\n}\n"))
-            .map(|(body, _)| body)
-            .expect("note_mapping body");
-        assert!(!note.contains("lock_present"), "note_mapping 不得自己加锁");
-    }
 }

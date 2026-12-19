@@ -22,7 +22,7 @@ use tokio::sync::mpsc as tokio_mpsc;
 use yohu_mirror::MirrorService;
 use yohu_protocol::AppEvent;
 
-use super::backend::{Caps, Cmd, PresentBind};
+use super::backend::{Caps, Cmd, InputChan, PresentBind};
 
 pub const ID: &str = "vaapi";
 
@@ -48,7 +48,7 @@ pub fn spawn_surface(
     bind: Arc<Mutex<PresentBind>>,
     openh264_on: Arc<AtomicBool>,
     openh264_dir: PathBuf,
-) -> Sender<Cmd> {
+) -> (Sender<Cmd>, InputChan) {
     surface::spawn_surface(
         serial,
         owner,

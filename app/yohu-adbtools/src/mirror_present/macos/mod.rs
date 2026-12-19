@@ -16,7 +16,7 @@ use tokio::sync::mpsc as tokio_mpsc;
 use yohu_mirror::MirrorService;
 use yohu_protocol::AppEvent;
 
-use super::backend::Caps;
+use super::backend::{Caps, Cmd, InputChan};
 
 pub const ID: &str = "videotoolbox";
 
@@ -32,6 +32,6 @@ pub fn spawn_surface(
     owner: isize,
     mirror: Arc<MirrorService>,
     event_tx: tokio_mpsc::Sender<AppEvent>,
-) -> Sender<super::backend::Cmd> {
+) -> (Sender<Cmd>, InputChan) {
     surface::spawn_surface(serial, owner, mirror, event_tx)
 }
