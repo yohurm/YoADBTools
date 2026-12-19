@@ -130,6 +130,12 @@ export function FileTable(props: {
       listingStore.session.cold,
       listingStore.session.listFault,
     );
+  const accessibleStatus = (): string => {
+    if (listingStore.session.loading) return "正在读取目录";
+    if (listingStore.session.listFault) return listingStore.session.error || "目录读取失败";
+    if (entries().length === 0) return "此文件夹为空";
+    return `文件列表已加载：${entries().slice(0, 12).map((entry) => entry.name).join("、")}`;
+  };
 
   return (
     <YoColFrame template={colTemplate()}>
@@ -138,12 +144,18 @@ export function FileTable(props: {
       </YoColRow>
       <div
         class="yohu-files__table-list"
+        tabIndex={0}
+        role="region"
+        aria-label="文件列表操作区"
         onContextMenu={(event) => {
           cancelNative(event);
           listingStore.clearSelection();
           openMenuAt(event);
         }}
       >
+        <span class="yohu-files__a11y-status" role="status" aria-live="polite" aria-label={accessibleStatus()}>
+          {accessibleStatus()}
+        </span>
         <Switch>
           <Match when={listingPaintIsRows(paint())}>
             <YoVirtualList<ListingEntry>
@@ -151,6 +163,7 @@ export function FileTable(props: {
               itemHeight={controlRowHeight()}
               tone="list"
               getItemKey={(entry) => entry.name}
+              getItemAriaLabel={(entry) => entry.name}
               ariaLabel="文件列表"
               hostRef={props.listRef}
               onOffset={(block) => props.onOffset?.(block)}

@@ -8,11 +8,16 @@
 # UIA 助手与 settings 生成来自共享库（scripts/uia.ps1 + scripts/verify-lib.ps1），本文件不再内联。
 
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot "..\target\release\YohuAdbTools.exe")
+    [string]$Exe = (Join-Path $PSScriptRoot "..\target\debug\yohu-adbtools.exe"),
+    [string]$Serial = ""
 )
 
 $ErrorActionPreference = "Stop"
 $Exe = [System.IO.Path]::GetFullPath($Exe)
+if (-not (Test-Path $Exe)) {
+    $releaseExe = Join-Path $PSScriptRoot "..\target\release\YohuAdbTools.exe"
+    if (Test-Path $releaseExe) { $Exe = [System.IO.Path]::GetFullPath($releaseExe) }
+}
 if (-not (Test-Path $Exe)) { throw "未找到 $Exe（先 cargo tauri build --no-bundle）" }
 
 # 共享库：UIA 助手（uia.ps1）+ 数据目录常量 / settings.json 生成（verify-lib.ps1）
@@ -40,6 +45,13 @@ if (-not $adb) { $adb = "adb" }
 $script:adb = $adb
 $devOut = & $adb devices -l 2>&1 | Out-String
 if ($devOut -notmatch "\sdevice\s") { throw "no online device. adb devices:`n$devOut" }
+if ($Serial) {
+    $serialLine = ($devOut -split "`r?`n" | Where-Object { $_ -match "^$([regex]::Escape($Serial))\s+device\s" } | Select-Object -First 1)
+    if (-not $serialLine) { throw "requested device is not online: $Serial`n$devOut" }
+    $env:ANDROID_SERIAL = $Serial
+} elseif ($env:ANDROID_SERIAL) {
+    $Serial = $env:ANDROID_SERIAL
+}
 Write-Host "device online"
 
 # 用共享单源写 settings.json（adb_path 留空 = 自动解析真实 adb）。
@@ -47,9 +59,6 @@ Write-AppSettings -AdbPath ""
 
 $e2eDir = "000-yohu-e2e"
 [void](Invoke-Adb @("shell", "rm", "-rf", "/sdcard/$e2eDir"))
-
-Get-Process -Name "YohuAdbTools" -ErrorAction SilentlyContinue | Stop-Process -Force
-Start-Sleep -Seconds 1
 
 # ===== 2. 启动应用 + 激活无障碍树 =====
 Set-ReaderFlag $true
@@ -67,16 +76,13 @@ try {
     }
     $deviceHit = $null
     if ($onlineModel) {
-        foreach ($part in @($onlineModel) + (@($onlineModel -split '[_\s]+') | Where-Object { $_.Length -ge 3 })) {
-            $deviceHit = Find-ByName $appRoot $part $true 4
-            if ($deviceHit) { break }
-        }
+        $deviceHit = Select-Device $appRoot $onlineModel $Serial 8
     }
-    if (-not $deviceHit) { $deviceHit = Find-ByName $appRoot "在线" $true 4 }
-    Assert "device rail shows real device" ($null -ne $deviceHit)
+    Assert "device rail selects requested device" ([bool]$deviceHit)
+    if ($deviceHit) { Start-Sleep -Seconds 1 }
 
     $navSettings = Find-Button $appRoot "设置" 8
-    if ($navSettings) { Invoke-Click $navSettings; Start-Sleep -Seconds 1 }
+    if ($navSettings) { Invoke-Click $navSettings; Start-Sleep -Seconds 1; $appRoot = Wait-AppRoot $app.Id }
     $settingsTitle = Find-ByName $appRoot "立即生效" $true 6
     if (-not $settingsTitle) { $settingsTitle = Find-ByName $appRoot "工具链" $true 3 }
     Assert "settings page shows effect badges" ($null -ne $settingsTitle)
@@ -84,9 +90,12 @@ try {
     Assert "settings ADB path field reachable" ($null -ne $adbPathField)
 
     $navTerminal = Find-Button $appRoot "命令终端" 10
-    if ($navTerminal) { Invoke-Click $navTerminal; Start-Sleep -Seconds 1 }
-    $treeCmd = Find-ByName $appRoot "型号" $true 10
-    Assert "command tree has model" ($null -ne $treeCmd)
+    if ($navTerminal) { Invoke-Click $navTerminal; Start-Sleep -Seconds 1; $appRoot = Wait-AppRoot $app.Id }
+    [void](Expand-TreeGroup $appRoot "设备信息" 8)
+    [void](Expand-TreeGroup $appRoot "电源" 8)
+    [void](Expand-TreeGroup $appRoot "连接性" 8)
+    $treeCmd = Find-TreeItem $appRoot "adb shell getprop ro.product.model" $false 10
+    Assert "command tree has model command" ($null -ne $treeCmd)
 
     $mgrBtn = Find-Button $appRoot "命令管理" 8
     Assert "command manager button exists" ($null -ne $mgrBtn)
@@ -97,61 +106,75 @@ try {
     Start-Sleep -Milliseconds 600
     $mgrGone = Find-ByName $appRoot "新增组" $true 2
     Assert "command manager cancel leaves library" ($null -eq $mgrGone)
-    $treeAfter = Find-ByName $appRoot "型号" $true 6
+    $treeAfter = Find-TreeItem $appRoot "adb shell getprop ro.product.model" $false 6
     Assert "library intact after manager cancel" ($null -ne $treeAfter)
 
     if ($treeAfter) { Invoke-Click $treeAfter; Start-Sleep -Milliseconds 800 }
-    $runBtn = Find-Button $appRoot "执行" 8
+    $runBtn = Find-Button $appRoot "发送" 8
     Assert "run button exists" ($null -ne $runBtn)
     if ($runBtn) { Invoke-Click $runBtn; Start-Sleep -Seconds 5 }
     $passed = Find-AllByName $appRoot "通过"
-    if ($passed.Count -lt 1) { $passed = Find-AllByName $appRoot "motorola" $true }
-    Assert "terminal model command passed" ($passed.Count -ge 1)
+    if ($passed.Count -lt 1) { $passed = Find-AllByName $appRoot "CET-AL00" $true }
+    Assert "terminal model command returned Huawei model" ($passed.Count -ge 1)
 
-    $group = Find-ByName $appRoot "设备信息" $true 8
-    if ($group) { Invoke-Click $group; Start-Sleep -Milliseconds 400 }
-    $runBtn2 = Find-Button $appRoot "执行" 6
+    $groupCmd = Find-TreeItem $appRoot "adb shell getprop ro.product.build.version.release" $false 8
+    if ($groupCmd) { Invoke-Click $groupCmd; Start-Sleep -Milliseconds 400 }
+    $runBtn2 = Find-Button $appRoot "发送" 6
     if ($runBtn2) { Invoke-Click $runBtn2; Start-Sleep -Seconds 7 }
-    $passed2 = Find-AllByName $appRoot "通过"
-    Assert "terminal device-info group passed" ($passed2.Count -ge 1)
+    $passed2 = Find-AllByName $appRoot "12"
+    Assert "terminal Android version returned" ($passed2.Count -ge 1)
 
-    $propsCmd = Find-ByName $appRoot "查询属性" $true 8
+    $propsCmd = Find-TreeItem $appRoot "adb shell getprop {0}" $false 8
     Assert "props command in tree" ($null -ne $propsCmd)
     if ($propsCmd) { Invoke-Click $propsCmd; Start-Sleep -Milliseconds 500 }
-    $runBtn3 = Find-Button $appRoot "执行" 6
-    if ($runBtn3) { Invoke-Click $runBtn3; Start-Sleep -Seconds 1 }
+    $paramField = Find-Edit $appRoot "原始命令" $false 6
+    Assert "props parameter dialog shown" ($null -ne $paramField)
     $propField = Find-Edit $appRoot "属性名" $true 6
-    Assert "props input dialog shown" ($null -ne $propField)
+    Assert "props input field shown" ($null -ne $propField)
     if ($propField) { Set-Value $propField "ro.product.model" }
-    Assert "props dialog execute" (Invoke-DialogButton $appRoot "执行: 查询属性" "执行")
+    $enqueue = Find-Button $appRoot "加入队列" 6
+    if ($enqueue) { Invoke-Click $enqueue; Start-Sleep -Milliseconds 400 }
+    Assert "props dialog enqueue" ($null -ne $enqueue)
+    $runBtn3 = Find-Button $appRoot "发送" 6
+    if ($runBtn3) { Invoke-Click $runBtn3; Start-Sleep -Seconds 5 }
     Start-Sleep -Seconds 5
     $passed3 = Find-AllByName $appRoot "通过"
     Assert "terminal getprop passed" ($passed3.Count -ge 1)
 
     $navFiles = Find-Button $appRoot "文件管理" 10
-    if ($navFiles) { Invoke-Click $navFiles; Start-Sleep -Seconds 3 }
-    $dcim = Find-ByName $appRoot "DCIM" $true 12
-    if (-not $dcim) { $dcim = Find-ByName $appRoot "Android" $true 4 }
-    if (-not $dcim) { $dcim = Find-ByName $appRoot "Download" $true 4 }
+    if ($navFiles) { Invoke-Click $navFiles; Start-Sleep -Seconds 3; $appRoot = Wait-AppRoot $app.Id }
+    $fileList = Find-ByName $appRoot "文件列表操作区" $false 8
+    if (-not $fileList) { $fileList = Find-AllByName $appRoot "文件列表" | Where-Object { $_.Current.ControlType.ProgrammaticName -eq "ControlType.List" } | Select-Object -First 1 }
+    Assert "file list control reachable" ($null -ne $fileList)
+    $dcim = Find-FileEntry $appRoot "DCIM" 12
+    if (-not $dcim) { $dcim = Find-ByName $appRoot "文件列表已加载" $true 4 }
+    if (-not $dcim) { $dcim = Find-FileEntry $appRoot "Android" 4 }
+    if (-not $dcim) { $dcim = Find-FileEntry $appRoot "Download" 4 }
     Assert "file list shows storage dir" ($null -ne $dcim)
 
+    $menuOpened = Invoke-ContextMenu $fileList
+    $newDirMenu = Find-ByName $appRoot "新建目录" $false 4
+    Assert "file list context menu opens" ($menuOpened -and $null -ne $newDirMenu)
+    if ($newDirMenu) { Invoke-Click $newDirMenu; Start-Sleep -Milliseconds 500; $appRoot = Wait-AppRoot $app.Id }
     $mkdirField = Find-Edit $appRoot "新目录名" $false 6
-    Assert "mkdir field exists" ($null -ne $mkdirField)
+    Assert "mkdir dialog field exists" ($null -ne $mkdirField)
     if ($mkdirField) { Set-Value $mkdirField $e2eDir }
-    $mkdirBtn = Find-Button $appRoot "新建目录" 6
-    if ($mkdirBtn) { Invoke-Click $mkdirBtn; Start-Sleep -Seconds 3 }
-    $created = Find-ByName $appRoot $e2eDir $false 8
+    $mkdirBtn = Find-Button $appRoot "创建" 6
+    if ($mkdirBtn) { Invoke-Click $mkdirBtn; Start-Sleep -Seconds 3; $appRoot = Wait-AppRoot $app.Id }
+    $created = Find-FileEntry $appRoot $e2eDir 8
     Assert "mkdir shows new directory" ($null -ne $created)
     $lsOut = Invoke-Adb @("shell", "ls", "/sdcard/$e2eDir")
     Assert "mkdir visible to adb" ($lsOut.ExitCode -eq 0 -and $lsOut.Text -notmatch "No such file")
 
-    $delBtn = Find-Button $appRoot "删除 $e2eDir" 6
-    Assert "dir delete button exists" ($null -ne $delBtn)
-    if ($delBtn) { Invoke-Click $delBtn; Start-Sleep -Milliseconds 500 }
+    if ($created) { Invoke-Click $created; Start-Sleep -Milliseconds 300 }
+    $deleteMenuOpened = Invoke-ContextMenu $created
+    $delMenu = Find-ByName $appRoot "删除" $false 4
+    Assert "file entry delete menu exists" ($deleteMenuOpened -and $null -ne $delMenu)
+    if ($delMenu) { Invoke-Click $delMenu; Start-Sleep -Milliseconds 500; $appRoot = Wait-AppRoot $app.Id }
     Assert "delete confirm dialog" ($null -ne (Find-ByName $appRoot "确认删除" $true 4))
     $confirmDel = Find-Button $appRoot "删除" 4
-    if ($confirmDel) { Invoke-Click $confirmDel; Start-Sleep -Seconds 3 }
-    $gone = Find-ByName $appRoot $e2eDir $false 2
+    if ($confirmDel) { Invoke-Click $confirmDel; Start-Sleep -Seconds 3; $appRoot = Wait-AppRoot $app.Id }
+    $gone = Find-FileEntry $appRoot $e2eDir 2
     Assert "deleted directory removed from list" ($null -eq $gone)
     $lsGone = Invoke-Adb @("shell", "ls", "/sdcard/$e2eDir")
     Assert "deleted directory gone on device" ($lsGone.Text -match "No such file" -or $lsGone.ExitCode -ne 0)

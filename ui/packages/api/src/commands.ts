@@ -191,22 +191,18 @@ export const mirrorLayout = (req: MirrorLayout) => invoke<void>("mirror.layout",
 /** 当前投屏投影。hydrate 读一次。 */
 export const mirrorSession = () => invoke<MirrorSessionSnapshot[]>("mirror.session");
 
-/** 本机剪贴板 → 设备：`SET_CLIPBOARD(paste=false)` + 转发 `Ctrl+V`（只粘一次）。 */
-export const mirrorClipboardPaste = (serial: string) =>
-  invoke<{ chars: number; truncated: boolean }>("mirror.clipboard.paste", { serial });
-
 /**
  * 指定文本 → 设备：同一条 `SET_CLIPBOARD(paste=false)` + `Ctrl+V`，但不读本机剪贴板。
  *
  * 非 ASCII（CJK / emoji）走这条：`INJECT_TEXT` 送不了这些字形，
  * 而读本机剪贴板会粘出上一次复制的东西。
  */
-export const mirrorClipboardSend = (serial: string, text: string) =>
-  invoke<{ chars: number; truncated: boolean }>("mirror.clipboard.send", { serial, text });
+export const mirrorClipboardSend = (serial: string, generation: number, text: string) =>
+  invoke<import("./types").MirrorPasteOutcome>("mirror.clipboard.send", { serial, generation, text });
 
 /** v7 唯一粘贴入口：意图 → 壳 plan_paste → 执行。 */
-export const mirrorPaste = (serial: string, intent: import("./types").PasteIntent) =>
-  invoke<import("./types").MirrorPasteOutcome>("mirror.paste", { req: { serial, intent } });
+export const mirrorPaste = (serial: string, generation: number, intent: import("./types").PasteIntent) =>
+  invoke<import("./types").MirrorPasteOutcome>("mirror.paste", { req: { serial, generation, intent } });
 
 /** v7 剪贴板摘要（无正文）：菜单据此显示 Text/Files/Image 意图。 */
 export const mirrorClipboardPeek = () => invoke<import("./types").ClipSummary>("mirror.clipboard.peek");

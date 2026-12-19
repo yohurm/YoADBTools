@@ -141,7 +141,9 @@ export function YoTree<T = unknown>(props: YoTreeProps<T>): JSX.Element {
               role="treeitem"
               aria-expanded={attrs()["aria-expanded"]}
               aria-selected={attrs()["aria-selected"]}
-              aria-label={node.title}
+              // 组节点没有完整命令标题时仍必须有稳定的无障碍名称。
+              // UIA 选择器按该名称找组，再通过 ExpandCollapsePattern 开合。
+              aria-label={node.title ?? node.label}
               tabindex={attrs().tabindex}
               style={{
                 "padding-left": `calc(${depth} * var(--yohu-space-lg))`,

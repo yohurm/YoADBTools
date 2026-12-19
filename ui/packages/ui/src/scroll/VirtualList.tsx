@@ -139,6 +139,8 @@ export interface YoVirtualListProps<T> {
   onRowContextMenu?: (item: T, key: string | number, event: MouseEvent) => void;
   /** 选择模式下 listbox 的无障碍名称 */
   ariaLabel?: string;
+  /** 选择行的无障碍名称。必须来自条目身份，不能使用可变的显示摘要。 */
+  getItemAriaLabel?: (item: T, index: number) => string;
   /** 滚轴视口（YoScroller view）。投放命中读 handle.offset()，禁止模块读 view.scrollTop。 */
   hostRef?: (el: HTMLDivElement) => void;
   /** 内嵌滚轴。钉底 / 投放偏移走这里，禁止模块写 view.scrollTop。 */
@@ -718,6 +720,10 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
         dataReorder={reorderSourceAttr(reorderKeyIsSource(reorder.session()?.key, bound()?.key))}
         dataSlot={reorderSlotAttr(reorderKeyIsSource(reorder.session()?.key, bound()?.key))}
         role={attrs().role}
+        ariaLabel={(() => {
+          const current = bound();
+          return current ? props.getItemAriaLabel?.(current.item, current.index) : undefined;
+        })()}
         ariaSelected={attrs()["aria-selected"]}
         tabIndex={attrs().tabIndex}
         style={(() => {
@@ -797,6 +803,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
         selectable={false}
         dataKey={attrs()["data-key"]}
         role={attrs().role}
+        ariaLabel={props.getItemAriaLabel?.(rowProps.item, rowProps.index)}
         ariaSelected={attrs()["aria-selected"]}
         tabIndex={attrs().tabIndex}
         style={virtualFlowRowStyle(itemHeight(), true, 0)}

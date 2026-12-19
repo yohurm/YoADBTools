@@ -42,6 +42,7 @@ export function mirrorHoleCopy(state: {
   presentBind: string;
   presentTitle: string;
   presentBody: string;
+  presentAction?: string;
   sessionHoleTitle: string;
   sessionHoleBody: string;
 }): { title: string; body: string } | null {

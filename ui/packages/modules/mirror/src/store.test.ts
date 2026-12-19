@@ -10,8 +10,8 @@ const mocks = vi.hoisted(() => ({
   mirrorCloseControl: vi.fn(),
   mirrorLayout: vi.fn(),
   mirrorSession: vi.fn(),
-  mirrorClipboardPaste: vi.fn(),
   mirrorPaste: vi.fn(),
+  mirrorClipboardSend: vi.fn(),
   mirrorScreenshot: vi.fn(),
   deviceSetNightMode: vi.fn(),
   settingsSet: vi.fn(),
@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
     bind: "idle" | "failed" | "loading" | "video" | "paused";
     hole_title: string;
     hole_body: string;
+    present_action?: "none" | "download_openh264";
   }) => void)[],
   offlineHandlers: [] as ((e: { serial: string }) => void)[],
 }));
@@ -63,7 +64,7 @@ vi.mock("@yohu/api", async (importOriginal) => {
   mirrorCloseControl: (...a: unknown[]) => mocks.mirrorCloseControl(...a),
   mirrorLayout: (...a: unknown[]) => mocks.mirrorLayout(...a),
   mirrorSession: (...a: unknown[]) => mocks.mirrorSession(...a),
-  mirrorClipboardPaste: (...a: unknown[]) => mocks.mirrorClipboardPaste(...a),
+  mirrorClipboardSend: mocks.mirrorClipboardSend,
   mirrorPaste: (...a: unknown[]) => mocks.mirrorPaste(...a),
   mirrorScreenshot: (...a: unknown[]) => mocks.mirrorScreenshot(...a),
   deviceSetNightMode: (...a: unknown[]) => mocks.deviceSetNightMode(...a),
@@ -99,8 +100,7 @@ describe("mirror store", () => {
     mocks.mirrorLayout.mockResolvedValue(undefined);
     mocks.mirrorSession.mockReset();
     mocks.mirrorSession.mockResolvedValue([]);
-    mocks.mirrorClipboardPaste.mockReset();
-    mocks.mirrorClipboardPaste.mockResolvedValue({ chars: 0, truncated: false });
+    mocks.mirrorClipboardSend.mockReset().mockResolvedValue({ ok: true, chars: 1, truncated: false });
     mocks.mirrorPaste.mockReset();
     mocks.mirrorPaste.mockResolvedValue({ ok: true, chars: 0, truncated: false });
     mocks.mirrorScreenshot.mockReset();
@@ -125,6 +125,30 @@ describe("mirror store", () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  it("按当前会话分别提交剪贴板意图和输入法正文，拒绝与截断有反馈", async () => {
+    const { createMirrorStore } = await import("./store");
+    const store = createMirrorStore();
+    const toast = vi.fn();
+    const unbind = store.bindClipboardToast(toast);
+    await store.bindSerial("S1");
+    await store.pasteWithIntent("auto");
+    expect(mocks.mirrorPaste).not.toHaveBeenCalled();
+    mocks.stateHandlers.at(-1)!({ serial: "S1", generation: 8, state: "live", width: 1, height: 1, codec: "h264", control: true });
+    await store.pasteWithIntent("auto");
+    expect(mocks.mirrorPaste).toHaveBeenCalledExactlyOnceWith("S1", 8, "auto");
+    mocks.mirrorClipboardSend.mockResolvedValueOnce({ ok: true, chars: 2, truncated: true });
+    await store.sendTextToDevice("中文");
+    expect(mocks.mirrorClipboardSend).toHaveBeenCalledExactlyOnceWith("S1", 8, "中文");
+    expect(toast).toHaveBeenCalledWith({ text: "文本已截断到 2 字", tone: "neutral" });
+    mocks.mirrorPaste.mockResolvedValueOnce({ ok: false, refusal: "empty" });
+    await store.pasteWithIntent("auto");
+    expect(toast).toHaveBeenLastCalledWith({ text: "剪贴板没有可粘贴的内容", tone: "danger" });
+    unbind();
+    mocks.mirrorPaste.mockResolvedValueOnce({ ok: true, kind: "files", note: "/dir" });
+    await store.pasteWithIntent("files");
+    expect(toast).toHaveBeenCalledTimes(2);
   });
 
   it("无设备时 start 为空操作；绑定后 start 只传请求", async () => {
@@ -825,13 +849,12 @@ describe("当前只读", () => {
     expect(times(source, "!state." + "readOnly")).toBe(0);
     expect(times(source, "function readOnlyNow")).toBe(1);
     expect(times(source, "export function readOnlyNow")).toBe(0);
-    expect(times(source, "readOnlyNow()")).toBe(7);
+    expect(times(source, "readOnlyNow()")).toBe(4);
     expect(times(source, "function startWantsControl")).toBe(1);
     expect(times(source, "export function startWantsControl")).toBe(0);
     expect(times(source, "startWantsControl()")).toBe(3);
     expect(times(source, "!readOnlyNow()")).toBe(1);
-    // sendInput / pasteToDevice / pasteWithIntent / sendTextToDevice 共用同一条门控表达式（唯一判据）。
-    expect(times(source, "|| readOnlyNow() || " + "!state.control")).toBe(4);
+    expect(times(source, "|| readOnlyNow() || " + "!state.control")).toBe(1);
   });
 });
 

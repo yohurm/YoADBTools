@@ -13,8 +13,8 @@ import {
   entryIsDir,
   onClipboardPaste,
   onClipboardReady,
+  pasteIsDone,
   pasteIsTerminal,
-  selectedSerial,
   treeDepthText,
   treeLimitText,
 } from "@yohu/api";
@@ -101,9 +101,9 @@ export function clipboardItems(
 export function pasteRouteText(route: PasteRoute): string {
   switch (route) {
     case "device_copy":
-      return "已在本机内复制";
+      return "正在设备内复制";
     case "device_move":
-      return "已在本机内移动";
+      return "正在设备内移动";
     case "host_relay":
       return "正在跨设备中转";
     case "host_push":
@@ -121,28 +121,71 @@ export function createClipboardStore() {
     paste: undefined,
   });
 
+  let selectionId = 0;
+  let requestId = 0;
+  let displayedRequest = 0;
+  let session = 0;
+  let pending = 0;
+  const jobs = new Map<number, {
+    request: number;
+    selection: number;
+    destination: string;
+    serial: string;
+    route: PasteRoute;
+  }>();
+  // 终态事件可能先于 invoke 回执到达。只在还有待回执调用时缓存每个作业的最新事件。
+  const early = new Map<number, PasteProgress>();
   const disposers: (() => void)[] = [];
 
+  function onProgress(progress: PasteProgress): void {
+    const job = jobs.get(progress.job_id);
+    if (!job) {
+      const seen = early.get(progress.job_id);
+      if (pending > 0 && (!seen || !pasteIsTerminal(seen.state))) {
+        early.set(progress.job_id, progress);
+      }
+      return;
+    }
+    if (job.request === displayedRequest) setState("paste", progress);
+    if (!pasteIsTerminal(progress.state)) return;
+    jobs.delete(progress.job_id);
+    if (
+      job.selection === selectionId &&
+      state.cut &&
+      (job.route === "device_move" || job.route === "host_relay") &&
+      pasteIsDone(progress.state) &&
+      progress.done > 0 &&
+      progress.done === progress.planned &&
+      !progress.skipped?.length
+    ) {
+      setState({ cut: false, copied: [] });
+    }
+    if (
+      progress.done > 0 &&
+      job.serial === listingStore.serial() &&
+      job.destination === listingStore.session.path
+    ) {
+      void listingStore.requestListing("transfer");
+    }
+  }
+
   async function subscribe(): Promise<void> {
-    disposers.push(
-      await onClipboardReady((result) => {
-        setState("expanding", result.expanding);
-      }),
-    );
-    disposers.push(
-      await onClipboardPaste((progress) => {
-        setState("paste", progress);
-        if (pasteIsTerminal(progress.state)) {
-          // 剪切成功：私有格式已被壳作废，本地标记同步清掉。
-          setState("cut", false);
-          setState("copied", []);
-        }
-      }),
-    );
+    const active = ++session;
+    for (const off of disposers.splice(0)) off();
+    const offPaste = await onClipboardPaste(onProgress);
+    if (active !== session) return offPaste();
+    disposers.push(offPaste);
+    const offReady = await onClipboardReady((result) => setState("expanding", result.expanding));
+    if (active !== session) return offReady();
+    disposers.push(offReady);
   }
 
   function dispose(): void {
+    ++session;
     for (const off of disposers.splice(0)) off();
+    jobs.clear();
+    early.clear();
+    setState("paste", undefined);
   }
 
   async function write(names: readonly string[], mode: ClipboardMode): Promise<string | undefined> {
@@ -160,9 +203,8 @@ export function createClipboardStore() {
         mode,
         items: built.items,
       });
-      setState("copied", names.slice());
-      setState("cut", mode === "cut");
-      setState("expanding", result.expanding);
+      ++selectionId;
+      setState({ copied: names.slice(), cut: mode === "cut", expanding: result.expanding });
       // 树触顶只丢系统文件格式，私有格式仍可应用内粘贴——必须告诉用户这个降级。
       const fault = result.tree_fault;
       return fault ? treeFaultText(fault) : undefined;
@@ -183,15 +225,26 @@ export function createClipboardStore() {
   async function paste(): Promise<{ ticket: ClipboardPasteTicket; text: string } | { text: string }> {
     const serial = listingStore.serial();
     if (!serial) return { text: CLIPBOARD_NEED_DEVICE };
+    const caller = session;
+    const request = ++requestId;
+    const selection = selectionId;
+    const destination = listingStore.session.path;
+    ++pending;
     try {
-      const ticket = await clipboardPaste({
-        serial,
-        dest_dir: listingStore.session.path,
-      });
+      const ticket = await clipboardPaste({ serial, dest_dir: destination });
+      if (caller === session) {
+        displayedRequest = Math.max(displayedRequest, request);
+        jobs.set(ticket.job_id, { request, selection, destination, serial, route: ticket.route });
+        const progress = early.get(ticket.job_id);
+        early.delete(ticket.job_id);
+        if (progress) onProgress(progress);
+      }
       return { ticket, text: pasteRouteText(ticket.route) };
     } catch (err) {
       const line = caughtFaultLine("粘贴失败", err);
       return { text: line ?? CLIPBOARD_EMPTY };
+    } finally {
+      if (--pending === 0) early.clear();
     }
   }
   /** 列表行是否处于「已复制」灰显。 */

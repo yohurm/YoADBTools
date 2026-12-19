@@ -1,5 +1,5 @@
 /**
- * 窗口文档投影：把 `log/hits` 尾部追加与 `log.window.bind` 页装进可见面板。
+ * 窗口文档投影：把 `log.query` 的增量与分页装进可见面板。
  * 只消费 `panel.ts` 纯函数，不持有全文、不碰 IPC。
  * 换过滤走 patchFilter：收窄已画行 + 重绑 PID + 向环要 replace 页。
  *

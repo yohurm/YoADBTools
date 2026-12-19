@@ -681,6 +681,7 @@ export type MirrorSessionState = "starting" | "live" | "stopped" | "failed";
 
 /** 壳内呈现绑定。与会话 phase 并列。 */
 export type PresentBindState = "idle" | "failed" | "loading" | "video" | "paused";
+export type PresentHoleAction = "none" | "download_openh264";
 
 export interface MirrorSessionSnapshot {
   serial: string;
@@ -698,6 +699,7 @@ export interface MirrorSessionSnapshot {
   present_bind?: PresentBindState;
   hole_title?: string;
   hole_body?: string;
+  present_action?: PresentHoleAction;
 }
 
 export interface MirrorStart {
@@ -786,6 +788,7 @@ export type PasteIntent =
 
 export interface MirrorPasteRequest {
   serial: string;
+  generation: number;
   intent: PasteIntent;
 }
 
@@ -884,6 +887,7 @@ export type AppEvent =
       bind: PresentBindState;
       hole_title: string;
       hole_body: string;
+      present_action?: PresentHoleAction;
     }
   | { kind: "mirrorPainted"; serial: string; generation: number; painted_fps: number }
   | {

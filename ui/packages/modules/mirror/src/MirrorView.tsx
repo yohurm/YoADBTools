@@ -3,7 +3,7 @@
  */
 
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js";
-import { boundSerial, connectionOrUsb, DIALOG_FAILED, deviceNightWord, errorText, mirrorIsLive, mirrorIsStarting, mirrorOpenh264Acquire, mirrorProtocolOf, ModuleTitle, saveFailedText, type DeviceSession, type MirrorDeviceKey, type MirrorInputEvent, type MirrorProtocol } from "@yohu/api";
+import { boundSerial, connectionOrUsb, DIALOG_FAILED, deviceNightWord, errorText, mirrorIsLive, mirrorIsStarting, type ClipKind, mirrorProtocolOf, ModuleTitle, saveFailedText, type DeviceSession, type MirrorDeviceKey, type MirrorInputEvent, type MirrorProtocol } from "@yohu/api";
 import { screenshotOutcomeIsFailed, screenshotOutcomeIsSaved } from "./screenshot";
 import {
   dismissKey,
@@ -233,7 +233,7 @@ export function MirrorView(props: DeviceSession) {
   }
 
   // 输入状态机（UI 侧）：队列 + 焦点 + IME 缓冲。语义事件由壳翻译成控制字节。
-  const pump = new InputPump();
+  const pump = new InputPump(submitBatch);
   const textBuf = new TextBuffer();
   const [capturing, setCapturing] = createSignal(false);
   let inputRaf = 0;
@@ -249,9 +249,12 @@ export function MirrorView(props: DeviceSession) {
     return props.settings.mirror_shortcuts;
   }
 
-  function flushBatch(): void {
-    const events = pump.takeBatch();
-    if (events.length > 0) void mirrorStore.sendInput(events);
+  function reportInputFailure(e: unknown): void {
+    showFailure(caughtText(e));
+  }
+
+  function submitBatch(events: MirrorInputEvent[]): void {
+    if (events.length > 0) void mirrorStore.sendInput(events).catch(reportInputFailure);
   }
 
   /** rAF 一帧一包。 */
@@ -259,7 +262,8 @@ export function MirrorView(props: DeviceSession) {
     if (inputRaf !== 0) return;
     inputRaf = window.requestAnimationFrame(() => {
       inputRaf = 0;
-      flushBatch();
+      submitBatch(pump.takeBatch());
+      if (pump.size > 0) scheduleFlush();
     });
   }
 
@@ -326,8 +330,21 @@ export function MirrorView(props: DeviceSession) {
     openStageMenu(event.clientX, event.clientY);
   }
 
-  function openStageMenu(x: number, y: number): void {
+  let menuRequest = 0;
+  async function openStageMenu(x: number, y: number): Promise<void> {
+    const request = ++menuRequest;
+    const { serial, generation } = mirrorStore.state;
+    let kinds: ClipKind[] = [];
+    if (canControl()) {
+      try {
+        kinds = await mirrorStore.pasteKinds();
+      } catch (error) {
+        if (request === menuRequest) reportInputFailure(error);
+      }
+    }
+    if (request !== menuRequest || serial !== mirrorStore.state.serial || generation !== mirrorStore.state.generation) return;
     const ctx: MirrorStageMenuCtx = {
+      kinds,
       control: canControl(),
       pictureReady: mirrorPictureReady(mirrorStore.state),
       playbackReady: !playbackLocked(),
@@ -337,7 +354,7 @@ export function MirrorView(props: DeviceSession) {
       appSwitch: () => void sendDeviceKey("app_switch"),
       copy: () => void sendDeviceCommand({ kind: "clipboard_copy" }),
       cut: () => void sendDeviceCommand({ kind: "clipboard_cut" }),
-      paste: () => void mirrorStore.pasteWithIntent("auto").catch((e) => showFailure(caughtText(e))),
+      paste: (intent) => void mirrorStore.pasteWithIntent(intent).catch(reportInputFailure),
       screenshot: () => void takeScreenshot(),
       fullscreen: () => mirrorStore.setFullscreen(!fullscreenOn()),
       toggleKeyboard: () => toggleKeyboardCapture(),
@@ -389,17 +406,15 @@ export function MirrorView(props: DeviceSession) {
         event.preventDefault();
         event.stopPropagation();
         switch (b.action) {
+          case "injectPaste":
           case "paste":
-            void mirrorStore.pasteWithIntent("auto").catch((e) => showFailure(caughtText(e)));
+            void mirrorStore.pasteWithIntent("auto").catch(reportInputFailure);
             return;
           case "copy":
             void sendDeviceCommand({ kind: "clipboard_copy" });
             return;
           case "cut":
             void sendDeviceCommand({ kind: "clipboard_cut" });
-            return;
-          case "injectPaste":
-            void mirrorStore.pasteWithIntent("auto").catch((e) => showFailure(caughtText(e)));
             return;
         }
       }
@@ -503,7 +518,7 @@ export function MirrorView(props: DeviceSession) {
       } else if (cls === "clipboard") {
         // 非 ASCII：把**这段字**送进设备剪贴板再粘贴。不能读本机剪贴板——
         // 用户刚敲的字不在里面，读出来的只会是上一次复制的内容。
-        void mirrorStore.sendTextToDevice(chunk).catch(() => undefined);
+        void mirrorStore.sendTextToDevice(chunk).catch(reportInputFailure);
       }
     }
   }
@@ -525,9 +540,10 @@ export function MirrorView(props: DeviceSession) {
     cancelIdleFlush();
     textBuf.begin();
     textBuf.end("");
-    if (capturing()) toggleKeyboardCapture();
-    cancelPointers();
-    pump.clear();
+    setCapturing(false);
+    if (inputRaf !== 0) window.cancelAnimationFrame(inputRaf);
+    inputRaf = 0;
+    void mirrorStore.sendInput(pump.release()).catch(reportInputFailure);
   }
 
   function onVisibilityChange(): void {
@@ -550,16 +566,15 @@ export function MirrorView(props: DeviceSession) {
     stopScroll = listen(window, "scroll", pushLayout, true);
     stopVisibility = listen(document, "visibilitychange", onVisibilityChange);
     stopBlur = listen(window, "blur", onWindowBlur);
-    mirrorStore.bindClipboardToast((toast) =>
+    onCleanup(mirrorStore.bindClipboardToast((toast) =>
       toaster.show(toast.text, toast.tone === "danger" ? "error" : "info"),
-    );
+    ));
   });
   onCleanup(() => {
+    ++menuRequest;
     if (layoutRaf !== 0) window.cancelAnimationFrame(layoutRaf);
     layoutRaf = 0;
-    if (inputRaf !== 0) window.cancelAnimationFrame(inputRaf);
-    inputRaf = 0;
-    cancelIdleFlush();
+    dropAllInput();
     zoneObserver?.disconnect();
     stopTheme?.();
     stopScroll?.();
@@ -579,13 +594,7 @@ export function MirrorView(props: DeviceSession) {
       if (avail?.contains(next)) return;
       if (next instanceof Element && avail?.closest(".yohu-mirror")?.contains(next)) return;
     }
-    if (!capturing()) return;
-    setCapturing(false);
-    cancelIdleFlush();
-    textBuf.begin();
-    textBuf.end("");
-    cancelPointers();
-    pump.clear();
+    dropAllInput();
   }
 
   createEffect(() => {
@@ -632,15 +641,14 @@ export function MirrorView(props: DeviceSession) {
   }
 
   function showOpenh264Download(): boolean {
-    const body = stageHole()?.body ?? "";
-    return body.includes("还没有单独下载的 OpenH264") && !openh264Ready();
+    return mirrorStore.state.presentAction === "download_openh264" && !openh264Ready();
   }
 
   async function downloadOpenh264(): Promise<void> {
     if (openh264Busy()) return;
     setOpenh264Busy(true);
     try {
-      const status = await mirrorOpenh264Acquire();
+      const status = await mirrorStore.acquireOpenh264();
       setOpenh264Ready(status.ready);
       toaster.show("OpenH264 已下载到数据目录。若正在投屏，请先停止，再点「开始」。", "success");
     } catch (e) {

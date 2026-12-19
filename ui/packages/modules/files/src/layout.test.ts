@@ -31,6 +31,9 @@ describe("文件表头布局契约", () => {
     expect(table).not.toContain('class="yohu-files__table"');
     expect(filesCss).not.toContain(".yohu-files__table {");
     expect(filesCss).toContain(".yohu-files__table-list");
+    expect(table).toContain('role="region"');
+    expect(table).toContain('aria-label="文件列表操作区"');
+    expect(table).toContain("getItemAriaLabel={(entry) => entry.name}");
     expect(table).toContain('class="yohu-files__cols--head"');
     expect(table).not.toContain("yohu-files__cols yohu-files__cols--head");
     expect(filesCss).not.toMatch(/\.yohu-files__cols--head\s*\{[^}]*height:/);

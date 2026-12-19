@@ -527,6 +527,23 @@ describe("YoVirtualList", () => {
     expect(rows[1]?.getAttribute("tabindex")).toBe("-1");
   });
 
+  it("选择行暴露稳定的条目无障碍名称", () => {
+    const items = ["DCIM", "Download"];
+    const { container } = render(() => (
+      <YoVirtualList
+        items={() => items}
+        itemHeight={22}
+        selectedKey={() => null}
+        onSelectRow={() => undefined}
+        getItemAriaLabel={(item) => item}
+        renderRow={TestRow}
+      />
+    ));
+    const rows = options(container);
+    expect(rows[0]?.getAttribute("aria-label")).toBe("DCIM");
+    expect(rows[1]?.getAttribute("aria-label")).toBe("Download");
+  });
+
   it("点击行触发 onSelectRow 并更新 aria-selected 与 roving tabindex", async () => {
     const { container } = render(() => <SelectionHarness />);
     const rows = options(container);

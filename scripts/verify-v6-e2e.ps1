@@ -7,11 +7,15 @@
 # UIA 助手与 settings 生成来自共享库（scripts/uia.ps1 + scripts/verify-lib.ps1），本文件不再内联。
 
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot "..\target\release\YohuAdbTools.exe")
+    [string]$Exe = (Join-Path $PSScriptRoot "..\target\debug\yohu-adbtools.exe")
 )
 
 $ErrorActionPreference = "Stop"
 $Exe = [System.IO.Path]::GetFullPath($Exe)
+if (-not (Test-Path $Exe)) {
+    $releaseExe = Join-Path $PSScriptRoot "..\target\release\YohuAdbTools.exe"
+    if (Test-Path $releaseExe) { $Exe = [System.IO.Path]::GetFullPath($releaseExe) }
+}
 if (-not (Test-Path $Exe)) { throw "未找到 $Exe（先 cargo tauri build --no-bundle）" }
 
 # 共享库：UIA 助手（uia.ps1）+ 数据目录常量 / settings.json 生成（verify-lib.ps1）
@@ -49,21 +53,25 @@ try {
     # ===== 4. 终端：导航 → 树 → 执行「型号」→ 通过判定 =====
     $navTerminal = Find-Button $appRoot "命令终端" 10
     if (-not $navTerminal) { $navTerminal = Find-ByName $appRoot "命令终端" $false 4 }
-    if ($navTerminal) { Invoke-Click $navTerminal; Start-Sleep -Seconds 1 }
-    $treeCmd = Find-ByName $appRoot "型号" $true 10
-    Assert "命令库树出现「型号」" ($null -ne $treeCmd)
+    if ($navTerminal) { Invoke-Click $navTerminal; Start-Sleep -Seconds 1; $appRoot = Wait-AppRoot $app.Id }
+    [void](Expand-TreeGroup $appRoot "设备信息" 8)
+    $treeCmd = Find-TreeItem $appRoot "adb shell getprop ro.product.model" $false 10
+    Assert "命令库树出现型号命令" ($null -ne $treeCmd)
     if ($treeCmd) { Invoke-Click $treeCmd; Start-Sleep -Milliseconds 500 }
-    $runBtn = Find-ByName $appRoot "执行" $false 10
-    Assert "执行按钮存在" ($null -ne $runBtn)
+    $runBtn = Find-Button $appRoot "发送" 10
+    Assert "发送按钮存在" ($null -ne $runBtn)
     if ($runBtn) { Invoke-Click $runBtn; Start-Sleep -Seconds 3 }
     $passed = Find-AllByName $appRoot "通过"
-    Assert "终端执行出现「通过」判定" ($passed.Count -ge 1)
+    if ($passed.Count -lt 1) { $passed = Find-AllByName $appRoot "Yohu Phone" $true }
+    Assert "终端执行返回假设备型号" ($passed.Count -ge 1)
 
     # ===== 5. 文件：导航 → 列表出现 DCIM =====
     $navFiles = Find-Button $appRoot "文件管理" 10
     if (-not $navFiles) { $navFiles = Find-ByName $appRoot "文件管理" $false 4 }
-    if ($navFiles) { Invoke-Click $navFiles; Start-Sleep -Seconds 2 }
-    $dcim = Find-ByName $appRoot "DCIM" $true 10
+    if ($navFiles) { Invoke-Click $navFiles; Start-Sleep -Seconds 2; $appRoot = Wait-AppRoot $app.Id }
+    $fileList = Find-ByName $appRoot "文件列表操作区" $false 8
+    Assert "文件列表操作区可达" ($null -ne $fileList)
+    $dcim = Find-FileEntry $appRoot "DCIM" 10
     Assert "文件列表出现 DCIM" ($null -ne $dcim)
 
     # ===== 6. 日志：导航 → 开始采集 → 行渲染 → 关键字过滤 → 信号 =====

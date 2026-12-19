@@ -14,8 +14,10 @@ import {
   deviceOfflineText,
   deviceSetNightMode,
   mirrorCloseControl,
-  mirrorClipboardPaste,
   mirrorClipboardSend,
+  mirrorClipboardPeek,
+  mirrorOpenh264Acquire,
+  isCancelledError,
   mirrorPaste,
   mirrorInput,
   mirrorLayout,
@@ -34,6 +36,7 @@ import {
   type MirrorProtocol,
   type PasteIntent,
   type PresentBindState,
+  type PresentHoleAction,
   type MirrorSessionSnapshot,
   type MirrorSessionState,
   type SettingKey,
@@ -51,7 +54,7 @@ import {
   type AvailZone,
 } from "./layout";
 import { mirrorControlReady, mirrorPointerTarget, mirrorSessionAddressable } from "./control-ready";
-import { clipboardToast } from "./clipboard";
+import { clipboardToast, pasteToast } from "./clipboard";
 import type { MirrorScreenshotOutcome } from "./screenshot";
 
 export type MirrorPhase = "idle" | "starting" | "live" | "failed";
@@ -77,6 +80,7 @@ export interface MirrorUiState {
   presentBind: PresentBindState;
   presentTitle: string;
   presentBody: string;
+  presentAction: PresentHoleAction;
   sessionHoleTitle: string;
   sessionHoleBody: string;
   nightHub: boolean | null;
@@ -161,8 +165,8 @@ function clearedPlayback(): Pick<MirrorUiState, "hasFrame" | "paused" | "fullscr
 }
 
 /** 呈现绑定收起。会话失败的洞文案不在这一份。 */
-function clearedPresent(): Pick<MirrorUiState, "presentBind" | "presentTitle" | "presentBody"> {
-  return { presentBind: "idle", presentTitle: "", presentBody: "" };
+function clearedPresent(): Pick<MirrorUiState, "presentBind" | "presentTitle" | "presentBody" | "presentAction"> {
+  return { presentBind: "idle", presentTitle: "", presentBody: "", presentAction: "none" };
 }
 
 function sessionHoleFrom(title?: string, body?: string): Pick<MirrorUiState, "sessionHoleTitle" | "sessionHoleBody"> {
@@ -215,6 +219,7 @@ export function createMirrorStore() {
     readOnly: false,
     ...settingsSlice(APP_SETTINGS_DEFAULT),
     sessions: [],
+    presentAction: "none",
   });
 
   let gate: Promise<void> = Promise.resolve();
@@ -352,6 +357,7 @@ export function createMirrorStore() {
       presentBind: row.present_bind ?? clearedPresent().presentBind,
       presentTitle: row.hole_title ? row.hole_title : "",
       presentBody: row.hole_body ? row.hole_body : "",
+      presentAction: row.present_action ?? "none",
       ...(mirrorIsLive(row.phase) ? { readOnly: !row.control } : {}),
     });
   }
@@ -452,47 +458,49 @@ export function createMirrorStore() {
     });
   }
 
-  /** 唯一输入入口：一批语义事件，带当前世代。门控：可寻址 + 控制开 + 非只读。 */
+  function inputTarget() {
+    const serial = mirrorPointerTarget(state);
+    if (!serial || readOnlyNow() || !state.control || !state.generation) return null;
+    return { serial, generation: state.generation };
+  }
+
   async function sendInput(events: MirrorInputEvent[]): Promise<void> {
-    if (events.length === 0) return;
-    // 呈现失败时舞台不可见，注入无意义（与旧指针路径同一条门控）。
-    const serial = mirrorPointerTarget(state);
-    if (!serial || readOnlyNow() || !state.control) return;
-    const generation = state.generation;
-    if (!generation) return;
-    await mirrorInput({ serial, generation, events });
+    const target = inputTarget();
+    if (target && events.length) await mirrorInput({ ...target, events });
   }
 
-  /** 本机 → 设备：粘贴。门控同输入。 */
-  async function pasteToDevice(): Promise<void> {
-    const serial = mirrorPointerTarget(state);
-    if (!serial || readOnlyNow() || !state.control) return;
-    await mirrorClipboardPaste(serial);
+  async function pasteKinds() {
+    return inputTarget() ? (await mirrorClipboardPeek()).kinds : [];
   }
 
-  /** v7 唯一粘贴入口：意图 → 壳 plan_paste → 执行（Auto/Text/Files/Image/PasteAndSend/ClipboardOnly）。 */
-  async function pasteWithIntent(intent: PasteIntent): Promise<void> {
-    const serial = mirrorPointerTarget(state);
-    if (!serial || readOnlyNow() || !state.control) return;
-    const outcome = await mirrorPaste(serial, intent);
-    if (!outcome.ok) throw new Error(outcome.refusal ?? "paste refused");
+  async function submitPaste(request: { intent: PasteIntent } | { text: string }): Promise<void> {
+    const target = inputTarget();
+    if (!target) return;
+    const { serial, generation } = target;
+    try {
+      const outcome = "intent" in request
+        ? await mirrorPaste(serial, generation, request.intent)
+        : await mirrorClipboardSend(serial, generation, request.text);
+      if (state.serial !== serial || state.generation !== generation) return;
+      const toast = pasteToast(outcome);
+      if (toast) clipboardToastHandler?.(toast);
+    } catch (error) {
+      if (state.serial === serial && state.generation === generation && !isCancelledError(error)) throw error;
+    }
   }
 
-  /**
-   * 指定文本 → 设备：粘贴一次。门控同输入。
-   *
-   * 非 ASCII 输入走这条：用户刚敲的字不在本机剪贴板里，
-   * 读剪贴板只会粘出上一次复制的东西。
-   */
-  async function sendTextToDevice(text: string): Promise<void> {
-    const serial = mirrorPointerTarget(state);
-    if (!serial || readOnlyNow() || !state.control) return;
-    await mirrorClipboardSend(serial, text);
+  function pasteWithIntent(intent: PasteIntent): Promise<void> {
+    return submitPaste({ intent });
+  }
+
+  function sendTextToDevice(text: string): Promise<void> {
+    return submitPaste({ text });
   }
 
   /** 剪贴板同步 toast 的宿主回调（View 注入）。 */
-  function bindClipboardToast(handler: (toast: { text: string; tone: "neutral" | "danger" }) => void): void {
+  function bindClipboardToast(handler: (toast: { text: string; tone: "neutral" | "danger" }) => void): () => void {
     clipboardToastHandler = handler;
+    return () => { if (clipboardToastHandler === handler) clipboardToastHandler = null; };
   }
 
   async function setReadOnly(next: boolean): Promise<void> {
@@ -629,6 +637,7 @@ export function createMirrorStore() {
           presentBind: event.bind,
           presentTitle: event.hole_title,
           presentBody: event.hole_body,
+          presentAction: event.present_action ?? "none",
         });
       })(e);
     }),
@@ -699,7 +708,8 @@ export function createMirrorStore() {
     start,
     stop,
     sendInput,
-    pasteToDevice,
+    pasteKinds,
+    acquireOpenh264: mirrorOpenh264Acquire,
     pasteWithIntent,
     sendTextToDevice,
     bindClipboardToast,

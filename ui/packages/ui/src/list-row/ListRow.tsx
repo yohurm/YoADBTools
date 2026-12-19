@@ -27,6 +27,8 @@ export interface YoListRowProps {
   dataSlot?: "placeholder";
   role?: "option";
   ariaSelected?: boolean;
+  /** 行的无障碍名称。虚拟清单用它把业务主键暴露给 UIA。 */
+  ariaLabel?: string;
   tabIndex?: number;
   class?: string;
   style?: JSX.CSSProperties;
@@ -59,6 +61,7 @@ export function YoListRow(props: YoListRowProps): JSX.Element {
       data-reorder={props.dataReorder}
       data-slot={props.dataSlot}
       role={props.role}
+      aria-label={props.ariaLabel}
       aria-selected={props.ariaSelected}
       tabIndex={props.tabIndex}
       style={props.style}

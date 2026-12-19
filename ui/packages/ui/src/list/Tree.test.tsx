@@ -60,6 +60,12 @@ describe("YoTree", () => {
     expect(screen.getByText("子2")).toBeTruthy();
   });
 
+  it("组节点在没有 title 时仍暴露稳定的无障碍名称", () => {
+    render(() => <YoTree data={DATA} />);
+    expect(document.querySelector('[data-tree-key="root1"]')?.getAttribute("aria-label")).toBe("根1");
+    expect(document.querySelector('[data-tree-key="root2"]')?.getAttribute("aria-label")).toBe("根2");
+  });
+
   it("受控且有 onToggle 时把开合交回，自己不改展开", () => {
     const onToggle = vi.fn();
     render(() => <YoTree data={DATA} expandedKeys={[]} onToggle={onToggle} />);

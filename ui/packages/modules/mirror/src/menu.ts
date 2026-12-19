@@ -5,6 +5,7 @@
  * 截图 `mirrorPictureReady`；全屏 `mirrorPlaybackReady`。
  */
 
+import type { ClipKind, PasteIntent } from "@yohu/api";
 import { defineContextMenu } from "@yohu/ui";
 
 export type MirrorStageMenuAction =
@@ -14,6 +15,11 @@ export type MirrorStageMenuAction =
   | "copy"
   | "cut"
   | "paste"
+  | "text"
+  | "files"
+  | "image"
+  | "paste_and_send"
+  | "clipboard_only"
   | "screenshot"
   | "fullscreen"
   | "keyboard";
@@ -32,7 +38,8 @@ export interface MirrorStageMenuCtx {
   appSwitch: () => void;
   copy: () => void;
   cut: () => void;
-  paste: () => void;
+  kinds: readonly ClipKind[];
+  paste: (intent: PasteIntent) => void;
   screenshot: () => void;
   fullscreen: () => void;
   toggleKeyboard: () => void;
@@ -46,8 +53,15 @@ export const mirrorStageMenu = defineContextMenu<MirrorStageMenuCtx, MirrorStage
     { id: "app-switch", label: "多任务", disabled: !ctx.control },
     { id: "copy", label: "复制（注入）", disabled: !ctx.control },
     { id: "cut", label: "剪切（注入）", disabled: !ctx.control },
-    // 粘贴恒可用：不为判可用性去读剪贴板（ADR-v6-051）；失败走 toast。
+    // 自动粘贴即使摘要不可用也允许触发，执行时重新读取。
     { id: "paste", label: "粘贴到设备", disabled: !ctx.control },
+    ...(ctx.control && ctx.kinds.includes("text") ? [
+      { id: "text" as const, label: "粘贴为纯文本" },
+      { id: "clipboard_only" as const, label: "只写入设备剪贴板" },
+      { id: "paste_and_send" as const, label: "粘贴并发送" },
+    ] : []),
+    ...(ctx.control && ctx.kinds.includes("files") ? [{ id: "files" as const, label: "暂存文件到设备" }] : []),
+    ...(ctx.control && ctx.kinds.includes("image") ? [{ id: "image" as const, label: "暂存图片到设备" }] : []),
     { id: "screenshot", label: "截图", disabled: !ctx.pictureReady },
     { id: "fullscreen", label: "面板内全屏", disabled: !ctx.playbackReady },
     {
@@ -69,7 +83,13 @@ export const mirrorStageMenu = defineContextMenu<MirrorStageMenuCtx, MirrorStage
       case "cut":
         return ctx.cut();
       case "paste":
-        return ctx.paste();
+        return ctx.paste("auto");
+      case "text":
+      case "clipboard_only":
+      case "paste_and_send":
+      case "files":
+      case "image":
+        return ctx.paste(id);
       case "screenshot":
         return ctx.screenshot();
       case "fullscreen":

@@ -20,6 +20,7 @@ function ctx(over: Partial<MirrorStageMenuCtx> = {}): MirrorStageMenuCtx {
     appSwitch: vi.fn(),
     copy: vi.fn(),
     cut: vi.fn(),
+    kinds: [],
     paste: vi.fn(),
     screenshot: vi.fn(),
     fullscreen: vi.fn(),
@@ -65,6 +66,18 @@ describe("投屏舞台菜单", () => {
   it("键盘项文案随捕获状态切换", () => {
     expect(item("keyboard", ctx({ keyboardCapture: false })).label).toBe("开启键盘捕获");
     expect(item("keyboard", ctx({ keyboardCapture: true })).label).toBe("关闭键盘捕获");
+  });
+
+  it("菜单按摘要展示意图，只有显式选择才发送 Enter", () => {
+    const c = ctx({ kinds: ["text", "files"] });
+    const ids = mirrorStageMenu.items(c).map((i) => i.id);
+    expect(ids).toContain("text");
+    expect(ids).toContain("files");
+    expect(ids).not.toContain("image");
+    mirrorStageMenu.onSelect("paste", c);
+    mirrorStageMenu.onSelect("paste_and_send", c);
+    expect(c.paste).toHaveBeenNthCalledWith(1, "auto");
+    expect(c.paste).toHaveBeenNthCalledWith(2, "paste_and_send");
   });
 
   it("选中动作分发到对应回调", () => {

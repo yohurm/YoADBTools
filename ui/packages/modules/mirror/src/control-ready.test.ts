@@ -353,8 +353,12 @@ describe("捕获的异常句子", () => {
     expect(times(view, "error" + "Text(e)")).toBe(1);
     expect(times(view, "function caughtText")).toBe(1);
     expect(times(view, "export function caughtText")).toBe(0);
-    // 页头开始/停止、质量、夜览、OpenH264、粘贴（菜单 + Ctrl+V 绑定）、捕获 —— 全部同一句。
-    expect(times(view, "caughtText(e)")).toBe(7);
+    expect(view).toContain("showFailure(caughtText(e))");
+    for (const method of ["sendInput", "sendTextToDevice", "pasteWithIntent"]) {
+      const calls = view.split("\n").filter((line) => line.includes("mirrorStore." + method + "("));
+      expect(calls.length).toBeGreaterThan(0);
+      for (const call of calls) expect(call).toContain(".catch(reportInputFailure)");
+    }
   });
 });
 
