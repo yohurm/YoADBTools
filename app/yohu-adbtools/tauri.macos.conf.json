@@ -2,7 +2,6 @@
   "app": {
     "windows": [
       {
-        "title": "Yohu ADB Tools",
         "width": 1200,
         "height": 800,
         "minWidth": 1024,

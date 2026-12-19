@@ -1,17 +1,12 @@
 /**
- * 应用身份常量（与 core/yohu-protocol/src/identity.rs 对齐）。
- * 展示名 / 目录名 / 模块 id 禁止在壳或模块再写一份。
- * 版本号以 `system.info.identity.version`（CARGO_PKG_VERSION）为准；此处 version 留空作首屏兜底。
+ * 前端契约镜像。
+ *
+ * 应用身份的运行时唯一来源是 `system.info.identity`。这里不再复制产品名、
+ * 标识、版本或关于页文案，`APP_IDENTITY` 只提供加载失败前的空形状。
+ * 模块 id、标题和设备安全根是编译期 wire 约定，值由版本门禁与 protocol 对账。
  */
 
 import type { AppIdentity, AppPathCatalog } from "./types";
-
-export const PRODUCT_NAME = "YohuAdbTools";
-export const DISPLAY_NAME = "Yohu ADB Tools";
-export const IDENTIFIER = "com.yohu.adbtools";
-export const DESCRIPTION = "设备工具工作台";
-export const COPYRIGHT = "© 2026 Yohu";
-export const DATA_DIR_NAME = PRODUCT_NAME;
 
 /** 设备路径安全根（与 yohu-protocol::safety_root 对齐；core SafetyRoot 强制校验）。 */
 export const SAFETY_ROOTS = ["/sdcard", "/storage"] as const;
@@ -41,12 +36,12 @@ export const ModuleTitle = {
 
 /** 首屏兜底身份（version 等 system.info 回填）。 */
 export const APP_IDENTITY: AppIdentity = {
-  name: PRODUCT_NAME,
-  display_name: DISPLAY_NAME,
-  identifier: IDENTIFIER,
+  name: "",
+  display_name: "",
+  identifier: "",
   version: "",
-  description: DESCRIPTION,
-  copyright: COPYRIGHT,
+  description: "",
+  copyright: "",
 };
 
 export const EMPTY_PATH_CATALOG: AppPathCatalog = {

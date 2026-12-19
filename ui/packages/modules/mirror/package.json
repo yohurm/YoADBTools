@@ -1,6 +1,5 @@
 {
   "name": "@yohu/module-mirror",
-  "version": "0.1.4",
   "private": true,
   "type": "module",
   "main": "./src/index.tsx",

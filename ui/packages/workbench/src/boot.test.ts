@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { Colors, DarkColors, ZIndex } from "@yohu/ui";
-import { DISPLAY_NAME } from "@yohu/api";
 
 const mocks = vi.hoisted(() => ({
   windowShow: vi.fn(async () => undefined),
@@ -201,7 +200,7 @@ describe("启动编排", () => {
     expect(html.toLowerCase()).toContain(Colors.BgBase.toLowerCase());
     expect(html.toLowerCase()).toContain(DarkColors.BgBase.toLowerCase());
     expect(html).toContain('id="yohu-boot"');
-    expect(html).toContain(DISPLAY_NAME);
+    expect(html).toContain("<title></title>");
     expect(html).toContain('src="/boot-theme.js"');
     expect(html).not.toContain("boot-reveal.js");
     expect(html).not.toContain("yohu-boot__mark");

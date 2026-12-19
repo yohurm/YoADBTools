@@ -147,7 +147,7 @@ import { App } from "../App";
 import { resetMainWindowRevealForTests } from "../boot";
 import { registerModule } from "../registry";
 import { deviceStore, navStore, settingsStore, taskStore, updateStore } from "../stores";
-import { APP_IDENTITY, APP_SETTINGS_DEFAULT, ModuleId, ModuleTitle, type DeviceSession } from "@yohu/api";
+import { APP_SETTINGS_DEFAULT, ModuleId, ModuleTitle, type AppIdentity, type DeviceSession } from "@yohu/api";
 import { Layout } from "@yohu/ui";
 
 /** 探测壳注入的页眉设备名；用于断言切设备不依赖切模块。 */
@@ -211,9 +211,13 @@ const RESOLVED_PATHS = {
   drag_out_dir: `${RESOLVED_LOCAL}\\cache\\drag-out`,
 };
 
-const DEFAULT_IDENTITY = {
-  ...APP_IDENTITY,
+const DEFAULT_IDENTITY: AppIdentity = {
+  name: "YohuAdbTools",
+  display_name: "Yohu ADB Tools",
+  identifier: "com.yohu.adbtools",
   version: "0.1.0",
+  description: "设备工具工作台",
+  copyright: "© 2026 Yohu",
 };
 
 beforeEach(() => {

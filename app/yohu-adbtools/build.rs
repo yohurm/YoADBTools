@@ -137,23 +137,56 @@ fn assert_identity_sync(conf_path: &Path) {
     let product = json["productName"].as_str().unwrap_or("");
     let identifier = json["identifier"].as_str().unwrap_or("");
     let title = json["app"]["windows"][0]["title"].as_str().unwrap_or("");
-    let conf_version = json["version"].as_str().unwrap_or("");
     if product != yohu_protocol::PRODUCT_NAME
         || identifier != yohu_protocol::IDENTIFIER
         || title != yohu_protocol::DISPLAY_NAME
-        || conf_version != version
+        || json.get("version").is_some()
     {
         panic!(
-            "tauri.conf.json 身份须与 yohu-protocol 常量及 CARGO_PKG_VERSION 一致：\
-             productName={}/{}, identifier={}/{}, title={}/{}, version={}/{}",
+            "tauri.conf.json 身份须与 yohu-protocol 常量一致，版本必须留空并由 Cargo workspace 提供：\
+             productName={}/{}, identifier={}/{}, title={}/{}, CARGO_PKG_VERSION={}",
             product,
             yohu_protocol::PRODUCT_NAME,
             identifier,
             yohu_protocol::IDENTIFIER,
             title,
             yohu_protocol::DISPLAY_NAME,
-            conf_version,
             version
         );
+    }
+
+    let Some(config_dir) = conf_path.parent() else {
+        return;
+    };
+    let entries = std::fs::read_dir(config_dir)
+        .unwrap_or_else(|e| panic!("读取 Tauri 配置目录 {} 失败: {e}", config_dir.display()));
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|e| panic!("读取 Tauri 配置目录项失败: {e}"));
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
+            continue;
+        };
+        if name == "tauri.conf.json" || !name.starts_with("tauri.") || !name.ends_with(".conf.json")
+        {
+            continue;
+        }
+        println!("cargo:rerun-if-changed={}", path.display());
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("读取 {} 失败: {e}", path.display()));
+        let override_config: serde_json::Value = serde_json::from_str(&text)
+            .unwrap_or_else(|e| panic!("解析 {} 失败: {e}", path.display()));
+        if override_config.get("version").is_some()
+            || override_config.get("productName").is_some()
+            || override_config.get("identifier").is_some()
+            || override_config["app"]["windows"]
+                .as_array()
+                .is_some_and(|windows| windows.iter().any(|window| window.get("title").is_some()))
+        {
+            panic!(
+                "{} 不得复制产品身份字段（version/productName/identifier/window.title），\
+                 身份由 yohu-protocol 与基础 tauri.conf.json 提供",
+                path.display()
+            );
+        }
     }
 }

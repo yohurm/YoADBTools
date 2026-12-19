@@ -1,7 +1,7 @@
 # 产品身份与命名单源
 
 > 常量在 `yohu-protocol`（`PRODUCT_NAME` / `DISPLAY_NAME` / `IDENTIFIER` / `DESCRIPTION` / `COPYRIGHT` / `DATA_DIR_NAME` / `module_id::*` / `module_title::*` / `dir::*`）。  
-> 版本号 = Cargo workspace `version`（`CARGO_PKG_VERSION`）；`tauri.conf.json` 由 `yohu-adbtools/build.rs` 校验一致。UI 禁止再写死版本号或展示名。
+> 版本号唯一来源是 Cargo workspace `version`（运行时为 `CARGO_PKG_VERSION`）。Tauri 配置和前端包清单不再声明版本，避免启动产物与 UI 元数据漂移。UI 展示只读取 `system.info.identity.version`，禁止写死版本号或展示名。`scripts/check-version-source.mjs` 和 `scripts/check-identity-source.mjs` 在构建与 CI 中阻止副本漂移。
 
 ## 命名
 
