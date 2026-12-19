@@ -112,6 +112,11 @@ export function createCapture(
     const session = sessionById(state, state.activeSessionId);
     const current = session?.serial ?? state.serial;
     if (!current) return;
+    // 清环会让所有在途页响应失去语义。先使其失效，再清面板和游标，
+    // 防止旧 query 返回后把清空前的行重新投影回来。
+    for (const item of state.sessions) {
+      if (item.serial === current) viewport.invalidateSession(item.id);
+    }
     await logClearDevice(current);
     workspace.flushDevicePanels(current);
     workspace.resetAfterDeviceClear(current);

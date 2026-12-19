@@ -78,6 +78,8 @@ export interface LogQueryPage {
   serial: string;
   lines: LogLine[];
   has_more: boolean;
+  /** 空环标记。边界序号从 0 开始，first/last 都为 0 也可能代表一条真实记录。 */
+  ring_empty: boolean;
   ring_first_seq: number;
   ring_last_seq: number;
 }

@@ -586,14 +586,18 @@ export function LogAnalyzerView(props: DeviceSession) {
                     }}
                     onAtBottomChange={(atBottom) => {
                       if (atBottom) {
-                        void logStore.loadNewer(session.id);
-                        logStore.resumeFollow(session.id);
+                        // 先把本地窗口尾部之后的页补齐，再恢复跟滚。两条请求并发时，
+                        // catchUp 可能以旧游标取页，导致向下滚动后漏掉中间窗口。
+                        void logStore
+                          .loadNewer(session.id)
+                          .then(() => logStore.resumeFollow(session.id))
+                          .catch(showErrorText);
                       } else {
                         logStore.detachFollow(session.id);
                       }
                     }}
                     onAtTopChange={(atTop) => {
-                      if (atTop) void logStore.loadOlder(session.id);
+                      if (atTop) void logStore.loadOlder(session.id).catch(showErrorText);
                     }}
                     onRowContextMenu={(row, event) => {
                       setContextLine(row.line);

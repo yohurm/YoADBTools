@@ -305,12 +305,14 @@ export function createCaptureOrchestrator(
   function closeSession(id: number): void {
     const session = sessionById(state, id);
     const hadHold = session ? sessionHolds(session) : false;
+    viewport.forgetSession(id);
     workspace.closeSession(id);
     releaseDeviceIfIdle(session?.serial ?? null, hadHold);
   }
 
   function closeOthers(id: number): void {
     const closed = state.sessions.filter((s) => s.id !== id);
+    for (const session of closed) viewport.forgetSession(session.id);
     workspace.closeOthers(id);
     const devices = new Set(heldBoundSerials(closed));
     for (const device of devices) {
