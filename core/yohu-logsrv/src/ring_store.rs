@@ -91,7 +91,7 @@ impl RingStore {
         }
     }
 
-    /// 列式二进制快照（P0-3，UI `log.range`）。
+    /// 列式二进制快照（P0-3，低层诊断范围读取）。
     pub(crate) fn range_bytes(&self, serial: &str, from_seq: u64, limit: usize) -> Vec<u8> {
         match self.try_ring(serial) {
             Some(ring) => ring.encode_range(from_seq, limit),

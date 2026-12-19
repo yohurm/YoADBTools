@@ -37,18 +37,9 @@ function filterOf(session: Parameters<typeof toSessionFilter>[0]): LogFilter {
   return sessionWire(toSessionFilter(session));
 }
 
-function pageFromQuery(req: LogQueryRequest): LogQueryPage | Promise<LogQueryPage> {
-  return logQuery(req) as LogQueryPage | Promise<LogQueryPage>;
-}
-
 export function createViewportPage(state: LogUiState, deps: ViewportPageDeps): ViewportPageApi {
   async function pageOf(req: LogQueryRequest): Promise<LogQueryPage> {
-    const raw = pageFromQuery(req);
-    return "then" in (raw as object) ? await (raw as Promise<LogQueryPage>) : (raw as LogQueryPage);
-  }
-  /** 同步 mock（测试）返回对象；生产返回 Promise。保持同步路径可被同步断言。 */
-  function pageSync(req: LogQueryRequest): LogQueryPage | Promise<LogQueryPage> {
-    return pageFromQuery(req);
+    return logQuery(req);
   }
 
   function baseReq(id: number, direction: LogQueryRequest["direction"], from_seq: number, to_seq: number, limit: number): LogQueryRequest | null {
@@ -60,8 +51,7 @@ export function createViewportPage(state: LogUiState, deps: ViewportPageDeps): V
   async function loadPage(id: number): Promise<void> {
     const req = baseReq(id, "backward", Number.MAX_SAFE_INTEGER, 0, docCap(state.bufferCapacity));
     if (!req) return;
-    const raw = pageSync(req);
-    const page = "then" in (raw as object) ? await (raw as Promise<LogQueryPage>) : (raw as LogQueryPage);
+    const page = await pageOf(req);
     if (page.ring_last_seq === 0 && page.ring_first_seq === 0 && page.lines.length === 0) {
       // 环已空（设备缓冲被清）：保留已画窗口并按新过滤重筛，不冲空。
       deps.narrowVisible(id);
@@ -79,8 +69,7 @@ export function createViewportPage(state: LogUiState, deps: ViewportPageDeps): V
     const from = Math.max(0, session.lastSeenSeq + 1);
     const req = baseReq(id, "forward", from, Number.MAX_SAFE_INTEGER, cap);
     if (!req) return;
-    const rawCatch = pageSync(req);
-    const page = "then" in (rawCatch as object) ? await (rawCatch as Promise<LogQueryPage>) : (rawCatch as LogQueryPage);
+    const page = await pageOf(req);
     if (page.has_more) {
       // 积压超过一窗：直接取环尾一窗（视口只需最近内容）。
       await loadPage(id);
@@ -95,8 +84,7 @@ export function createViewportPage(state: LogUiState, deps: ViewportPageDeps): V
     if (first === null || first <= 0) return;
     const req = baseReq(id, "backward", first - 1, 0, PAGE);
     if (!req) return;
-    const rawOlder = pageSync(req);
-    const page = "then" in (rawOlder as object) ? await (rawOlder as Promise<LogQueryPage>) : (rawOlder as LogQueryPage);
+    const page = await pageOf(req);
     if (page.lines.length > 0) deps.prependWindow(id, page.lines);
   }
 
@@ -105,8 +93,7 @@ export function createViewportPage(state: LogUiState, deps: ViewportPageDeps): V
     if (last === null) return;
     const req = baseReq(id, "forward", last + 1, Number.MAX_SAFE_INTEGER, PAGE);
     if (!req) return;
-    const rawNewer = pageSync(req);
-    const page = "then" in (rawNewer as object) ? await (rawNewer as Promise<LogQueryPage>) : (rawNewer as LogQueryPage);
+    const page = await pageOf(req);
     if (page.lines.length > 0) deps.appendRingLines(id, page.lines, false);
   }
 

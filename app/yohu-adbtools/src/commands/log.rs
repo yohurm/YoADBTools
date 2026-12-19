@@ -66,7 +66,7 @@ pub async fn log_clear_device(state: State<'_, AppState>, serial: String) -> Res
         .map_err(ipc_log)
 }
 
-/// 从设备环按 seq 取原始行（UI 游标实时拉取）。纯内存读，离线可用。
+/// 从设备环按 seq 取原始行。该低层接口供诊断和集成工具使用，纯内存读，离线可用。
 ///
 /// **列式二进制帧（ADR-v6-049 数据面优化 / P0-3）**：返回 `tauri::ipc::Response`（原始字节
 /// → JS `ArrayBuffer`），前端 `@yohu/api` 的 `decodeLogRange` 按同一布局解码；每行不再重复

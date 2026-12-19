@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   logCaptureStop: vi.fn(),
   logCaptureStatus: vi.fn(),
   logClearDevice: vi.fn(),
-  logRange: vi.fn(),
   logQuery: vi.fn(),
   logExport: vi.fn(),
   logProcessSnapshot: vi.fn(),
@@ -60,7 +59,6 @@ vi.mock("@yohu/api", async (importOriginal) => {
     logCaptureStop: (...a: unknown[]) => mocks.logCaptureStop(...a),
     logCaptureStatus: (...a: unknown[]) => mocks.logCaptureStatus(...a),
     logClearDevice: (...a: unknown[]) => mocks.logClearDevice(...a),
-    logRange: (...a: unknown[]) => mocks.logRange(...a),
     logQuery: (...a: unknown[]) => mocks.logQuery(...a),
     logExport: (...a: unknown[]) => mocks.logExport(...a),
     logProcessSnapshot: (...a: unknown[]) => mocks.logProcessSnapshot(...a),
@@ -188,13 +186,17 @@ async function liveStore(): Promise<LogStoreApi> {
   return store;
 }
 
-const push = (serial: string, lines: LogLine[]): void => {
+const push = async (serial: string, lines: LogLine[]): Promise<void> => {
   const store = liveStores.at(-1);
   remember(serial, lines, store?.state.bufferCapacity ?? 10_000);
   if (!store || lines.length === 0) return;
   const last = lines[lines.length - 1]!.seq;
   // 水位信号是每设备的：只发一条，store 自己给该设备各在采窗口拉环。
   appendedByStore.get(store)?.({ serial, last_seq: last });
+  // 事件处理器启动的 catchUp 通过异步 logQuery 更新 store。等待其微任务链
+  // 完成后再断言，测试与真实 Promise-only IPC 保持同一时序。
+  await Promise.resolve();
+  await Promise.resolve();
 };
 
 afterEach(() => {
@@ -213,10 +215,8 @@ beforeEach(() => {
   mocks.logCaptureStart.mockReset();
   mocks.logCaptureStop.mockReset();
   mocks.logCaptureStatus.mockReset();
-  mocks.logRange.mockReset();
   mocks.logQuery.mockReset();
-  mocks.logQuery.mockImplementation(
-    (req: {
+  mocks.logQuery.mockImplementation(async (req: {
       serial: string;
       filter: Parameters<typeof matchesWireFilter>[1];
       from_seq: number;
@@ -246,11 +246,6 @@ beforeEach(() => {
   mocks.logExport.mockReset();
   mocks.logProcessSnapshot.mockReset();
   mocks.logPackageSnapshot.mockReset();
-  // UI 实时从环拉取：mock 直接按 from_seq 返回环中剩余原始行（同步数组，便于用例断言）
-  mocks.logRange.mockImplementation(
-    (req: { serial: string; from_seq: number; limit: number }) =>
-      (rings.get(req.serial) ?? []).filter((line) => line.seq >= req.from_seq).slice(0, req.limit),
-  );
   mocks.logExport.mockResolvedValue({ path: "x.txt", lines: 0 });
   mocks.logProcessSnapshot.mockResolvedValue([]);
   mocks.logPackageSnapshot.mockResolvedValue([]);
@@ -284,7 +279,7 @@ describe("logStore 窗口生命周期", () => {
 
   it("新建窗口空且停，不重放镜像", async () => {
     const store = await liveStore();
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     expect(store.state.sessions[0]!.visible).toHaveLength(2);
     const id = store.createSession({ kind: "all" }, "A");
     const created = store.state.sessions.find((s) => s.id === id)!;
@@ -343,7 +338,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
     store.patchFilter(id, { levels: ["E"] });
-    push("S1", [
+    await push("S1", [
       mk(0, { level: "I", msg: "info" }),
       mk(1, { level: "E", msg: "error one" }),
       mk(2, { level: "E", msg: "at a()" }),
@@ -362,7 +357,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
     store.patchFilter(id, { levels: ["W"] });
-    push("S1", [
+    await push("S1", [
       mk(0, { level: "I", msg: "info" }),
       mk(1, { level: "W", msg: "warn" }),
       mk(2, { level: "E", msg: "err" }),
@@ -374,7 +369,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("信号计数跟可见面板；采集订阅不因信号变红/停", async () => {
     const store = await liveStore();
     store.setBufferCapacity(2);
-    push("S1", [
+    await push("S1", [
       mk(0, { level: "E", tag: "AndroidRuntime", msg: "FATAL EXCEPTION: main" }),
       mk(1, { msg: "recovered" }),
       mk(2, { msg: "still live" }),
@@ -389,7 +384,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
     store.patchFilter(id, { keyword: "hello", tagContains: "app" });
-    push("S1", [
+    await push("S1", [
       mk(0, { tag: "app", msg: "Hello World" }),
       mk(1, { tag: "app", msg: "bye" }),
       mk(2, { tag: "other", msg: "Hello again" }),
@@ -404,7 +399,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("清除检索从镜像补回中间被筛掉的行", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [
+    await push("S1", [
       mk(0, { msg: "alpha" }),
       mk(1, { msg: "beta hello" }),
       mk(2, { msg: "gamma" }),
@@ -418,7 +413,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("离开底部后清除检索装入全部命中，未跟滚的 pending 保留", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [
+    await push("S1", [
       mk(0, { msg: "alpha" }),
       mk(1, { msg: "beta hello" }),
       mk(2, { msg: "gamma" }),
@@ -427,7 +422,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     await store.patchFilter(id, { keyword: "hello" });
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["beta hello"]);
     expect(store.state.sessions[0]!.frozenThroughSeq).toBe(2);
-    push("S1", [mk(3, { msg: "hello tail" })]);
+    await push("S1", [mk(3, { msg: "hello tail" })]);
     expect(store.state.sessions[0]!.pendingCount).toBe(1);
     await store.patchFilter(id, { keyword: "" });
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual([
@@ -447,7 +442,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     store.detachFollow(id);
     expect(store.state.sessions[0]!.following).toBe(true);
     expect(store.state.sessions[0]!.frozenThroughSeq).toBeNull();
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.seq)).toEqual([0, 1]);
     expect(store.state.sessions[0]!.pendingCount).toBe(0);
     expect(store.state.sessions[0]!.following).toBe(true);
@@ -456,13 +451,13 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("新流 flush 后从环重新拉取：快照进可见区而不是 pending", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     store.detachFollow(id);
     expect(store.state.sessions[0]!.following).toBe(false);
     await store.stopCapture();
     mocks.logCaptureStart.mockResolvedValueOnce({ serial: "S1", generation: 3, adopted: false });
     await store.startCapture();
-    push("S1", [mk(0), mk(1), mk(2)]);
+    await push("S1", [mk(0), mk(1), mk(2)]);
     expect(store.state.sessions[0]!.id).toBe(id);
     expect(store.state.sessions[0]!.following).toBe(true);
     expect(store.state.sessions[0]!.frozenThroughSeq).toBeNull();
@@ -473,7 +468,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("清除级别过滤从镜像补回被筛掉的行", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0, { level: "I", msg: "info" }), mk(1, { level: "E", msg: "err" })]);
+    await push("S1", [mk(0, { level: "I", msg: "info" }), mk(1, { level: "E", msg: "err" })]);
     await store.patchFilter(id, { levels: ["E"] });
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["err"]);
     await store.patchFilter(id, { levels: [] });
@@ -482,7 +477,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("其他设备批次入该机镜像，不进入本窗口", async () => {
     const store = await liveStore();
-    push("OTHER", [mk(0)]);
+    await push("OTHER", [mk(0)]);
     expect(ringSize("S1")).toBe(0);
     expect(ringSize("OTHER")).toBe(1);
     expect(store.state.sessions[0]!.visible).toHaveLength(0);
@@ -491,11 +486,11 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("离开底部只计数不跟滚；resumeFollow 按 seq 补齐可见区", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     expect(store.state.sessions[0]!.visible).toHaveLength(2);
     store.detachFollow(id);
     expect(store.state.sessions[0]!.following).toBe(false);
-    push("S1", [mk(2), mk(3)]);
+    await push("S1", [mk(2), mk(3)]);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.seq)).toEqual([0, 1, 2, 3]);
     expect(store.state.sessions[0]!.pendingCount).toBe(2);
     expect(store.state.sessions[0]!.following).toBe(false);
@@ -510,7 +505,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("resumeFollow 在镜像被清空时不冲掉已有可见区", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     store.detachFollow(id);
     rings.delete("S1");
     await store.resumeFollow(id);
@@ -520,7 +515,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("buffer_capacity 裁剪时镜像为空不冲掉可见区", async () => {
     const store = await liveStore();
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     rings.delete("S1");
     store.setBufferCapacity(8_000);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.seq)).toEqual([0, 1]);
@@ -530,7 +525,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
     store.setPaused(id, true);
-    push("S1", [mk(0, { level: "E", msg: "e0" })]);
+    await push("S1", [mk(0, { level: "E", msg: "e0" })]);
     expect(store.state.sessions[0]!.pendingCount).toBe(0);
     expect(store.state.sessions[0]!.visible).toHaveLength(0);
     await store.patchFilter(id, { levels: ["E"] });
@@ -540,9 +535,9 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("paused 窗口不追加；setPaused(false) 按 seq 补洞且不冲刷", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0, { msg: "kept" })]);
+    await push("S1", [mk(0, { msg: "kept" })]);
     store.setPaused(id, true);
-    push("S1", [mk(1, { msg: "paused" })]);
+    await push("S1", [mk(1, { msg: "paused" })]);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["kept"]);
     await store.setPaused(id, false);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["kept", "paused"]);
@@ -551,7 +546,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("过滤变严后按当前过滤从环重建可见区", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0, { level: "I", msg: "info" }), mk(1, { level: "E", msg: "err" })]);
+    await push("S1", [mk(0, { level: "I", msg: "info" }), mk(1, { level: "E", msg: "err" })]);
     await store.patchFilter(id, { levels: ["E"] });
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["err"]);
   });
@@ -559,7 +554,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("后台丢推送后回前台 resumeVisible 从环补齐全部（切换应用场景）", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     // 模拟切到别的应用期间：seq 2..41 的批次全部没送到 UI（丢推送不丢环）
     remember(
       "S1",
@@ -584,7 +579,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
   it("容量口径：文档是缓存，重绑后只显示环仍持有的行（已被环淘汰的行不再显示）", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0), mk(1), mk(2), mk(3)]);
+    await push("S1", [mk(0), mk(1), mk(2), mk(3)]);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.seq)).toEqual([0, 1, 2, 3]);
     // 环按容量淘汰了 0、1，只剩 2、3
     rings.set("S1", [mk(2), mk(3)]);
@@ -594,7 +589,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("环拉取遇上在途重绑：不丢行、不重复", async () => {
     const store = await liveStore();
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     remember("S1", [mk(2), mk(3)], store.state.bufferCapacity);
     // 回前台触发重绑（loadPage）与增量水位并发；两者都从环按 seq 拉取，结果一致
     store.resumeVisible();
@@ -609,7 +604,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
     await store.patchFilter(id, { levels: ["E"] });
-    push("S1", [
+    await push("S1", [
       mk(0, { level: "I" }),
       mk(1, { level: "E" }),
       mk(2, { level: "I" }),
@@ -621,7 +616,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("丢批后下一次水位一次性从环补齐", async () => {
     const store = await liveStore();
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     remember("S1", [mk(2), mk(3)], store.state.bufferCapacity);
     remember("S1", [mk(4)], store.state.bufferCapacity);
     appendedByStore.get(store)?.({ serial: "S1", last_seq: 4 });
@@ -632,7 +627,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("掉线：停采集、清镜像，已画出的行保留", async () => {
     const store = await liveStore();
-    push("S1", [mk(0, { msg: "kept" })]);
+    await push("S1", [mk(0, { msg: "kept" })]);
     expect(ringSize("S1")).toBe(1);
     expect(store.state.sessions[0]!.capturing).toBe(true);
     mocks.deviceOfflineHandlers.at(-1)?.({ serial: "S1" });
@@ -644,7 +639,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("停止采集不冲掉已画出的行", async () => {
     const store = await liveStore();
-    push("S1", [mk(0, { msg: "kept" })]);
+    await push("S1", [mk(0, { msg: "kept" })]);
     await store.stopCapture();
     expect(store.state.sessions[0]!.capturing).toBe(false);
     expect(store.state.sessions[0]!.following).toBe(false);
@@ -654,11 +649,11 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("停止后再开始仍从尾页跟新行", async () => {
     const store = await liveStore();
-    push("S1", [mk(0, { msg: "old" })]);
+    await push("S1", [mk(0, { msg: "old" })]);
     await store.stopCapture();
     await store.startCapture();
     const lines = Array.from({ length: 100 }, (_, i) => mk(i + 1, { msg: `n${i}` }));
-    push("S1", lines);
+    await push("S1", lines);
     const session = store.state.sessions[0]!;
     expect(session.following).toBe(true);
     expect(session.pendingCount).toBe(0);
@@ -681,12 +676,12 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("startCapture 清空镜像，只保留启动后的行", async () => {
     const store = wiredStore();
-    push("S1", [mk(0)]);
+    await push("S1", [mk(0)]);
     expect(ringSize("S1")).toBe(1);
     await store.startCapture();
     expect(ringSize("S1")).toBe(0);
     expect(store.state.sessions[0]!.visible).toHaveLength(0);
-    push("S1", [mk(1, { msg: "after-start" })]);
+    await push("S1", [mk(1, { msg: "after-start" })]);
     expect(store.state.sessions[0]!.visible).toHaveLength(1);
     expect(store.state.sessions[0]!.visible[0]!.line.msg).toBe("after-start");
     await store.stopCapture();
@@ -814,7 +809,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     await store.startCapture();
     expect(store.state.sessions.find((s) => s.id === other)!.capturing).toBe(false);
     expect(store.state.sessions.find((s) => s.id === system.id)!.capturing).toBe(true);
-    push("S1", [mk(0, { msg: "sibling-still-live" })]);
+    await push("S1", [mk(0, { msg: "sibling-still-live" })]);
     expect(store.state.sessions.find((s) => s.id === system.id)!.visible[0]!.line.msg).toBe("sibling-still-live");
     expect(store.state.sessions.find((s) => s.id === other)!.visible).toHaveLength(0);
   });
@@ -909,7 +904,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("新窗口第一次开始：fromSeq=0，按过滤从当前环补齐，不清空镜像", async () => {
     const store = wiredStore();
-    push("S1", [mk(0, { msg: "kept" })]);
+    await push("S1", [mk(0, { msg: "kept" })]);
     mocks.logCaptureStart.mockResolvedValueOnce({ serial: "S1", generation: 4, adopted: true });
     await store.startCapture();
     expect(ringSize("S1")).toBe(1);
@@ -917,13 +912,13 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     expect(store.state.sessions[0]!.capturing).toBe(true);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["kept"]);
     expect(generationOf(store, "S1")).toBe(4);
-    push("S1", [mk(1, { msg: "fresh" })]);
+    await push("S1", [mk(1, { msg: "fresh" })]);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["kept", "fresh"]);
   });
 
   it("同窗口 adopt 续采：保留 fromSeq 与可见区，只补新行", async () => {
     const store = await liveStore();
-    push("S1", [mk(0, { msg: "kept" })]);
+    await push("S1", [mk(0, { msg: "kept" })]);
     expect(store.state.sessions[0]!.fromSeq).toBe(0);
     await store.stopCapture();
     mocks.logCaptureStart.mockResolvedValueOnce({ serial: "S1", generation: 1, adopted: true });
@@ -935,7 +930,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     await store.startCapture();
     expect(store.state.sessions[0]!.fromSeq).toBe(0);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["kept"]);
-    push("S1", [mk(1, { msg: "fresh" })]);
+    await push("S1", [mk(1, { msg: "fresh" })]);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["kept", "fresh"]);
   });
 
@@ -961,13 +956,13 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     expect(store.state.serial).toBe("S2");
     expect(store.state.sessions[0]!.serial).toBe("S1");
     expect(store.state.sessions[0]!.capturing).toBe(true);
-    push("S1", [mk(0, { msg: "still" })]);
+    await push("S1", [mk(0, { msg: "still" })]);
     expect(store.state.sessions[0]!.visible[0]!.line.msg).toBe("still");
   });
 
   it("包名窗口创建时绑定进程但不重放历史行", async () => {
     const store = await liveStore();
-    push("S1", [
+    await push("S1", [
       mk(0, { pid: 10, msg: "foo" }),
       mk(1, { pid: 99, msg: "other" }),
     ]);
@@ -986,7 +981,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
 
   it("包名窗口点开始立即从当前环补齐匹配行，不等下一次触摸", async () => {
     const store = await liveStore();
-    push("S1", [
+    await push("S1", [
       mk(0, { pid: 10, msg: "foo" }),
       mk(1, { pid: 99, msg: "other" }),
     ]);
@@ -1012,7 +1007,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     const id = store.createSession({ kind: "package", pkg: "com.foo", includeChild: false }, "com.foo");
     store.setActive(id);
     await store.startCapture();
-    push("S1", [mk(0, { pid: 42, msg: "after-rebind" })]);
+    await push("S1", [mk(0, { pid: 42, msg: "after-rebind" })]);
     expect(store.state.sessions.find((s) => s.id === id)!.visible).toHaveLength(0);
     mocks.processIndexHandlers.at(-1)?.({
       serial: "S1",
@@ -1036,7 +1031,7 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
       degraded: false,
     });
     await store.startCapture();
-    push("S1", [mk(0, { pid: 10, msg: "kept" })]);
+    await push("S1", [mk(0, { pid: 10, msg: "kept" })]);
     expect(store.state.sessions.find((s) => s.id === id)!.visible.map((r) => r.line.msg)).toEqual(["kept"]);
     rings.delete("S1");
     mocks.processIndexHandlers.at(-1)?.({
@@ -1054,13 +1049,13 @@ describe("logStore 多窗口 × 多设备", () => {
   it("两窗口同设备：只停当前，末窗口停止才 log.capture.stop", async () => {
     const store = await liveStore();
     const system = store.state.sessions[0]!;
-    push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(0), mk(1)]);
     const other = store.createSession({ kind: "all" }, "A");
     store.setActive(other);
     await store.startCapture();
     expect(mocks.logCaptureStart).toHaveBeenCalledTimes(1);
     expect(store.state.sessions.find((s) => s.id === other)!.visible.map((r) => r.line.seq)).toEqual([0, 1]);
-    push("S1", [mk(2), mk(3)]);
+    await push("S1", [mk(2), mk(3)]);
     expect(store.state.sessions.find((s) => s.id === system.id)!.visible.map((r) => r.line.seq)).toEqual([0, 1, 2, 3]);
     expect(store.state.sessions.find((s) => s.id === other)!.visible.map((r) => r.line.seq)).toEqual([0, 1, 2, 3]);
 
@@ -1068,7 +1063,7 @@ describe("logStore 多窗口 × 多设备", () => {
     expect(mocks.logCaptureStop).not.toHaveBeenCalled();
     expect(store.state.sessions.find((s) => s.id === other)!.capturing).toBe(false);
     expect(store.state.sessions.find((s) => s.id === system.id)!.capturing).toBe(true);
-    push("S1", [mk(4)]);
+    await push("S1", [mk(4)]);
     expect(store.state.sessions.find((s) => s.id === other)!.visible.map((r) => r.line.seq)).toEqual([0, 1, 2, 3]);
     expect(store.state.sessions.find((s) => s.id === system.id)!.visible.map((r) => r.line.seq)).toEqual([0, 1, 2, 3, 4]);
 
@@ -1090,13 +1085,13 @@ describe("logStore 多窗口 × 多设备", () => {
       degraded: false,
     });
     await store.startCapture();
-    push("S1", [mk(0, { pid: 10, msg: "before-stop" }), mk(1, { pid: 99, msg: "sys" })]);
+    await push("S1", [mk(0, { pid: 10, msg: "before-stop" }), mk(1, { pid: 99, msg: "sys" })]);
     await store.stopCapture();
     expect(store.state.sessions.find((s) => s.id === pkg)!.capturing).toBe(false);
     expect(store.state.sessions.find((s) => s.id === pkg)!.following).toBe(false);
     expect(store.state.sessions.find((s) => s.id === system.id)!.capturing).toBe(true);
 
-    push("S1", [mk(2, { pid: 10, msg: "after-stop" })]);
+    await push("S1", [mk(2, { pid: 10, msg: "after-stop" })]);
     mocks.processIndexHandlers.at(-1)?.({
       serial: "S1",
       generation: 1,
@@ -1137,7 +1132,7 @@ describe("logStore 多窗口 × 多设备", () => {
     expect(store.state.sessions[0]!.capturing).toBe(true);
     expect(store.state.sessions.find((s) => s.id === b)!.capturing).toBe(false);
 
-    push("S1", [mk(0, { msg: "a-still" })]);
+    await push("S1", [mk(0, { msg: "a-still" })]);
     expect(store.state.sessions[0]!.visible[0]!.line.msg).toBe("a-still");
   });
 
@@ -1148,8 +1143,8 @@ describe("logStore 多窗口 × 多设备", () => {
     store.setActive(b);
     mocks.logCaptureStart.mockResolvedValueOnce({ serial: "S2", generation: 3, adopted: false });
     await store.startCapture();
-    push("S1", [mk(0, { msg: "keep-a" })]);
-    push("S2", [mk(0, { msg: "drop-b" })]);
+    await push("S1", [mk(0, { msg: "keep-a" })]);
+    await push("S2", [mk(0, { msg: "drop-b" })]);
     mocks.deviceOfflineHandlers.at(-1)?.({ serial: "S2" });
     expect(store.state.sessions.find((s) => s.id === b)!.capturing).toBe(false);
     expect(store.state.sessions.find((s) => s.id === b)!.visible[0]!.line.msg).toBe("drop-b");
@@ -1365,7 +1360,7 @@ describe("logStore 设置联动", () => {
       degraded: false,
     });
     await store.startCapture();
-    push("S1", [mk(0, { pid: 10, msg: "old" }), mk(1, { pid: 10, msg: "also-old" })]);
+    await push("S1", [mk(0, { pid: 10, msg: "old" }), mk(1, { pid: 10, msg: "also-old" })]);
     expect(store.state.sessions.find((s) => s.id === id)!.visible).toHaveLength(2);
     await store.clearVisible(id);
     const cleared = store.state.sessions.find((s) => s.id === id)!;
@@ -1380,19 +1375,19 @@ describe("logStore 设置联动", () => {
     store.patchFilter(id, { keyword: "" });
     store.resumeFollow(id);
     expect(store.state.sessions.find((s) => s.id === id)!.visible).toHaveLength(0);
-    push("S1", [mk(2, { pid: 10, msg: "fresh" })]);
+    await push("S1", [mk(2, { pid: 10, msg: "fresh" })]);
     expect(store.state.sessions.find((s) => s.id === id)!.visible.map((r) => r.line.msg)).toEqual(["fresh"]);
   });
 
   it("System 窗口清空后跟滚只收清空之后的新行", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0, { msg: "a" }), mk(1, { msg: "b" })]);
+    await push("S1", [mk(0, { msg: "a" }), mk(1, { msg: "b" })]);
     await store.clearVisible(id);
     store.patchFilter(id, { keyword: "" });
     store.resumeFollow(id);
     expect(store.state.sessions[0]!.visible).toHaveLength(0);
-    push("S1", [mk(2, { msg: "c" })]);
+    await push("S1", [mk(2, { msg: "c" })]);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["c"]);
   });
 
@@ -1460,12 +1455,12 @@ describe("世代 / 采集相 / 冻结上限单源", () => {
   it("清设备缓冲后 pendingCount / signalCount / docShift 归零，fromSeq 回 0", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [
+    await push("S1", [
       mk(0, { level: "E", tag: "AndroidRuntime", msg: "FATAL EXCEPTION: main" }),
       mk(1, { msg: "x" }),
     ]);
     store.detachFollow(id);
-    push("S1", [mk(2, { msg: "y" })]);
+    await push("S1", [mk(2, { msg: "y" })]);
     expect(store.state.sessions[0]!.pendingCount).toBeGreaterThan(0);
     await store.clearDevice();
     const session = store.state.sessions[0]!;
@@ -1497,8 +1492,8 @@ describe("世代 / 采集相 / 冻结上限单源", () => {
   it("docShift：整文档替换归零，追加裁头累加", async () => {
     const store = await liveStore();
     store.setBufferCapacity(2);
-    push("S1", [mk(0), mk(1)]);
-    push("S1", [mk(2)]);
+    await push("S1", [mk(0), mk(1)]);
+    await push("S1", [mk(2)]);
     expect(store.state.sessions[0]!.visible.map((r) => r.line.seq)).toEqual([1, 2]);
     expect(store.state.sessions[0]!.docShift).toBe(1);
     const id = store.state.sessions[0]!.id;
@@ -1509,11 +1504,11 @@ describe("世代 / 采集相 / 冻结上限单源", () => {
   it("冻结后新到的行按 frozenThroughSeq 记账：冻结点之前的回补不计 pending", async () => {
     const store = await liveStore();
     const id = store.state.sessions[0]!.id;
-    push("S1", [mk(0)]);
+    await push("S1", [mk(0)]);
     store.detachFollow(id);
     expect(store.state.sessions[0]!.frozenThroughSeq).toBe(0);
     // 冻结点之后新到的行 → pending +1
-    push("S1", [mk(1)]);
+    await push("S1", [mk(1)]);
     expect(store.state.sessions[0]!.pendingCount).toBe(1);
   });
 });

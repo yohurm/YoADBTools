@@ -351,7 +351,7 @@ impl RingBuffer {
             .collect()
     }
 
-    /// 列式二进制快照（P0-3，UI `log.range` 专用）。
+    /// 列式二进制快照（P0-3，低层诊断范围读取专用）。
     pub(crate) fn encode_range(&self, from_seq: u64, limit: usize) -> Vec<u8> {
         State::encode_rows(&self.snapshot_stored(from_seq, limit))
     }

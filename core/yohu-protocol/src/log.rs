@@ -39,7 +39,7 @@ impl Default for LogLine {
     }
 }
 
-/// 从设备环按 seq 取原始行的请求（UI 游标实时拉取，对齐 LogCat 消息环模型）。
+/// 从设备环按 seq 取原始行的低层诊断请求，不参与 UI 视口主链。
 ///
 /// `from_seq` 是 UI 已消费到 seq 的下一条（含）；`limit` 单次最多返回条数。
 /// 返回原始 `LogLine`（未过滤），导出/诊断用。实时文档走 [`LogQueryRequest`]。
@@ -84,8 +84,8 @@ pub struct LogQueryPage {
     pub ring_last_seq: u64,
 }
 
-/// 设备环前进的**水位信号**（不含正文）。UI 据此从设备环按 seq 拉取原始行
-/// （`log.range`），过滤在 UI 消费端；推送丢失只影响延迟，下一次水位更高即可补齐。
+/// 设备环前进的**水位信号**（不含正文）。UI 据此按窗口游标调用 `log.query`
+/// 从设备环取得过滤后的视口页；推送丢失只影响延迟，下一次水位更高即可补齐。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogAppended {
     pub serial: String,

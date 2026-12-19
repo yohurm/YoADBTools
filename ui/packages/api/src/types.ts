@@ -47,14 +47,14 @@ export interface LogLine {
   msg: string;
 }
 
-/** 从设备环按 seq 取原始行（UI 游标实时拉取，对齐 LogCat 消息环）。 */
+/** 从设备环按 seq 取原始行。仅供诊断和集成工具使用，不参与 UI 视口主链。 */
 export interface LogRangeRequest {
   serial: string;
   from_seq: number;
   limit: number;
 }
 
-/** 设备环前进的水位信号（不含正文）。UI 据此从环按 seq 拉取原始行。 */
+/** 设备环前进的水位信号（不含正文）。UI 据此调用 log.query 取得过滤视口页。 */
 export interface LogAppended {
   serial: string;
   last_seq: number;

@@ -131,12 +131,12 @@ impl CaptureService {
     }
 
     /// 诊断用公开 API：返回 `seq >= from_seq` 的前 `limit` 条环快照。
-    /// 供集成测试、排障与 UI `log.range` 实时拉取读取采集结果。
+    /// 供集成测试、排障与低层原始范围读取采集结果。
     pub fn snapshot(&self, serial: &str, from_seq: u64, limit: usize) -> Vec<LogLine> {
         self.rings.snapshot(serial, from_seq, limit)
     }
 
-    /// 列式二进制环快照（P0-3：UI `log.range` 走此路径，跳过 JSON 逐行对象）。
+    /// 列式二进制环快照（P0-3：诊断范围读取走此路径，跳过 JSON 逐行对象）。
     pub fn range_bytes(&self, serial: &str, from_seq: u64, limit: usize) -> Vec<u8> {
         self.rings.range_bytes(serial, from_seq, limit)
     }
