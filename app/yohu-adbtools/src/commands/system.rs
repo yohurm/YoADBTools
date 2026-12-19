@@ -6,7 +6,6 @@ use crate::ipc_map::ipc_open_path;
 use crate::state::AppState;
 use crate::system_service;
 use yohu_protocol::IpcError;
-use yohu_runtime::open_path;
 
 #[tauri::command(rename = "system.info")]
 pub fn system_info(state: State<'_, AppState>) -> Result<yohu_protocol::SystemInfo, IpcError> {
@@ -15,7 +14,7 @@ pub fn system_info(state: State<'_, AppState>) -> Result<yohu_protocol::SystemIn
 
 #[tauri::command(rename = "system.openPath")]
 pub fn system_open_path(path: String) -> Result<(), IpcError> {
-    open_path(std::path::Path::new(&path)).map_err(|e| ipc_open_path(&e))
+    system_service::open_system_path(std::path::Path::new(&path)).map_err(|e| ipc_open_path(&e))
 }
 
 #[tauri::command(rename = "system.reportError")]
