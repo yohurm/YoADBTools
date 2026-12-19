@@ -23,7 +23,8 @@ function write(level: YoLogLevel, module: string, message: string, extra?: unkno
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else console.info(line);
-  void systemLog(level, module, text);
+  // 日志不能把 IPC 暂时不可用升级成全局未处理 Promise，尤其是首屏和测试环境。
+  void systemLog(level, module, text).catch(() => undefined);
 }
 
 /** 关键路径打点：终端 / 文件 / 日志 / 投屏 / 壳。 */

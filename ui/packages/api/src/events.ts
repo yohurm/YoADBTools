@@ -12,7 +12,7 @@ function on<K extends AppEvent["kind"]>(
 ): Promise<UnlistenFn> {
   return listen<Extract<AppEvent, { kind: K }>>(name, (event) => {
     handler(event.payload);
-  });
+  }).catch(() => () => undefined);
 }
 
 export const onDevicesChanged = (h: (e: Extract<AppEvent, { kind: "devicesChanged" }>) => void) =>
