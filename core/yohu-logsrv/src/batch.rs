@@ -60,11 +60,31 @@ async fn aggregate_loop(
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut pending_last: Option<u64> = None;
     let mut pending_count: usize = 0;
+    let mut stopping = false;
 
     loop {
+        if stopping {
+            // capture worker 可能仍在收尾 assembler，并在取消后才把最后一条写入环、
+            // note 到 batcher。先等所有发送端关闭，再发最终水位，避免并发 join 时
+            // batcher 先退导致最后一条 note 丢失。
+            while let Some(seq) = seq_rx.recv().await {
+                pending_last = Some(match pending_last {
+                    Some(prev) => prev.max(seq),
+                    None => seq,
+                });
+            }
+            if let Some(last) = pending_last.take() {
+                emit_final(&sink, &serial, last).await;
+            }
+            break;
+        }
         tokio::select! {
             biased;
-            _ = cancel.cancelled() => break,
+            _ = cancel.cancelled() => {
+                // stop 可能早于 capture worker 的 assembler 收尾。下一轮会排空所有
+                // 仍在途的 seq，再发最终水位，避免正文已在环中但 UI 看不到末尾日志。
+                stopping = true;
+            }
             seq = seq_rx.recv() => {
                 let Some(seq) = seq else {
                     if let Some(last) = pending_last {
@@ -100,6 +120,17 @@ fn emit(sink: &mpsc::Sender<AppEvent>, serial: &str, last_seq: u64) {
         serial: serial.to_string(),
         last_seq,
     }));
+}
+
+async fn emit_final(sink: &mpsc::Sender<AppEvent>, serial: &str, last_seq: u64) {
+    // stop 后没有下一次水位可兜底。正常生产环境由事件分发器持续消费队列，
+    // 这里等待一个槽位，避免队列短暂拥塞再次丢掉最终水位。
+    let _ = sink
+        .send(AppEvent::LogAppended(LogAppended {
+            serial: serial.to_string(),
+            last_seq,
+        }))
+        .await;
 }
 
 #[cfg(test)]
@@ -156,6 +187,52 @@ mod tests {
         }
         drop(batcher);
         let _ = handle.await;
+    }
+
+    #[tokio::test]
+    async fn cancellation_flushes_pending_watermark() {
+        let (sink, mut sink_rx) = mpsc::channel::<AppEvent>(16);
+        let cancel = CancellationToken::new();
+        let (batcher, handle) = Batcher::spawn(
+            "s1".into(),
+            sink,
+            Duration::from_secs(60),
+            BATCH_MAX_LINES,
+            cancel.clone(),
+        );
+        batcher.note(7).await.unwrap();
+        // 让聚合任务先消费发送端，确保测试覆盖「pending 已存在时取消」的分支。
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        cancel.cancel();
+        drop(batcher);
+        handle.await.unwrap();
+
+        match sink_rx.recv().await {
+            Some(AppEvent::LogAppended(a)) => assert_eq!(a.last_seq, 7),
+            other => panic!("expected final watermark, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellation_drains_late_watermark() {
+        let (sink, mut sink_rx) = mpsc::channel::<AppEvent>(16);
+        let cancel = CancellationToken::new();
+        let (batcher, handle) = Batcher::spawn(
+            "s1".into(),
+            sink,
+            Duration::from_secs(60),
+            BATCH_MAX_LINES,
+            cancel.clone(),
+        );
+        cancel.cancel();
+        batcher.note(9).await.unwrap();
+        drop(batcher);
+        handle.await.unwrap();
+
+        match sink_rx.recv().await {
+            Some(AppEvent::LogAppended(a)) => assert_eq!(a.last_seq, 9),
+            other => panic!("expected drained final watermark, got {other:?}"),
+        }
     }
 
     #[tokio::test]

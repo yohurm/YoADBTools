@@ -111,6 +111,13 @@ impl RingStore {
             .unwrap_or((0, 0))
     }
 
+    /// 环是否为空。与 `bounds()` 分开提供，避免把 seq=0 的单行误判为空环。
+    pub(crate) fn is_empty(&self, serial: &str) -> bool {
+        self.try_ring(serial)
+            .map(|ring| ring.is_empty())
+            .unwrap_or(true)
+    }
+
     /// core 侧过滤分页（ADR-v6-050）。
     pub(crate) fn query(
         &self,

@@ -342,6 +342,9 @@ impl CaptureSlots {
             .attach_batch_handle(serial, my_generation, batch_handle)
             .err();
         if let Some(handle) = unowned_batch {
+            // 未能挂回槽位时没有 capture worker 会替 batcher 释放 Sender，先丢掉
+            // start 局部句柄，避免取消后的 batcher drain 永远等不到 channel 关闭。
+            drop(batcher);
             cancel.cancel();
             join_workers(None, None, Some(handle)).await;
             self.abandon_starting(serial, my_generation).await;

@@ -80,6 +80,9 @@ pub struct LogQueryPage {
     pub lines: Vec<LogLine>,
     /// 该方向是否还有更多命中。
     pub has_more: bool,
+    /// 环是否为空。边界序号从 0 开始，单靠 first/last 无法区分「空环」和「仅有 seq=0」。
+    #[serde(default)]
+    pub ring_empty: bool,
     pub ring_first_seq: u64,
     pub ring_last_seq: u64,
 }

@@ -191,6 +191,13 @@ pub(crate) async fn run_follow(
     let pump = AbortOnDrop::new(tokio::spawn(async move {
         let mut assembler = MessageAssembler::new();
         let mut skip = skip;
+        // 计时器必须跨循环保留。每轮重新创建 sleep 会在高速输入时不断丢弃未到期的
+        // future，导致 pending 正文只能等下一条 header 或流结束才 flush。
+        let mut flush_tick = tokio::time::interval_at(
+            tokio::time::Instant::now() + LAST_MESSAGE_DELAY,
+            LAST_MESSAGE_DELAY,
+        );
+        flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 raw = line_rx.recv() => {
@@ -205,8 +212,13 @@ pub(crate) async fn run_follow(
                             return;
                         }
                     }
+                    if assembler.has_pending() {
+                        // 每条输入都重新计时，避免高频正文在固定 tick 到点时被提前 flush。
+                        // 无 pending 期间错过的 tick 也会从这一行起等待完整延迟。
+                        flush_tick.reset_after(LAST_MESSAGE_DELAY);
+                    }
                 }
-                _ = tokio::time::sleep(LAST_MESSAGE_DELAY), if assembler.has_pending() => {
+                _ = flush_tick.tick(), if assembler.has_pending() => {
                     if let Some(line) = assembler.take() {
                         if admit_line(&mut skip, &ring_pump, &batcher_pump, line)
                             .await
@@ -215,6 +227,7 @@ pub(crate) async fn run_follow(
                             return;
                         }
                     }
+                    flush_tick.reset_after(LAST_MESSAGE_DELAY);
                 }
             }
         }

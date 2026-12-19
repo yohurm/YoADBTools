@@ -32,7 +32,8 @@ struct State {
     next_seq: u64,
     /// 只读镜像：唯一写入点是 [`RingBuffer::install_capacity`]（由 `RingStore` 调用）。
     capacity: usize,
-    tags: HashMap<String, Arc<str>>,
+    /// Tag 驻留池，同时记录环内引用数，淘汰后可回收不再使用的 Tag。
+    tags: HashMap<String, (Arc<str>, usize)>,
 }
 
 /// 写入结果：分配到的 seq。
@@ -53,17 +54,33 @@ const SNAPSHOT_CHUNK: usize = 1024;
 impl State {
     fn evict_overflow(&mut self) {
         while self.buf.len() > self.capacity {
-            self.buf.pop_front();
+            if let Some(evicted) = self.buf.pop_front() {
+                self.release_tag(&evicted.tag);
+            }
         }
     }
 
-    fn intern(pool: &mut HashMap<String, Arc<str>>, value: String) -> Arc<str> {
-        if let Some(existing) = pool.get(&value) {
+    fn intern(pool: &mut HashMap<String, (Arc<str>, usize)>, value: String) -> Arc<str> {
+        if let Some((existing, refs)) = pool.get_mut(&value) {
+            *refs += 1;
             return Arc::clone(existing);
         }
         let arc: Arc<str> = Arc::from(value.as_str());
-        pool.insert(value, Arc::clone(&arc));
+        pool.insert(value, (Arc::clone(&arc), 1));
         arc
+    }
+
+    fn release_tag(&mut self, tag: &Arc<str>) {
+        let remove = match self.tags.get_mut(tag.as_ref()) {
+            Some((_, refs)) => {
+                *refs -= 1;
+                *refs == 0
+            }
+            None => false,
+        };
+        if remove {
+            self.tags.remove(tag.as_ref());
+        }
     }
 
     fn to_wire(line: &StoredLine) -> LogLine {
@@ -308,6 +325,11 @@ impl RingBuffer {
         }
     }
 
+    #[cfg(test)]
+    fn tag_pool_len(&self) -> usize {
+        self.lock_state().tags.len()
+    }
+
     /// 取 `[from_seq, …]` 前 `limit` 条：锁内只按 `seq - 最旧seq` 下标克隆 `Arc` 指针，
     /// 分块（≤ [`SNAPSHOT_CHUNK`]）避免长持锁。
     fn snapshot_stored(&self, from_seq: u64, limit: usize) -> Vec<StoredLine> {
@@ -393,7 +415,8 @@ impl RingBuffer {
         hi: u64,
         limit: usize,
     ) -> (Vec<LogLine>, bool) {
-        let mut out: Vec<LogLine> = Vec::with_capacity(limit);
+        // IPC limit 是调用方输入，不能直接拿来预分配，避免异常的大 limit 造成无谓 OOM。
+        let mut out: Vec<LogLine> = Vec::with_capacity(limit.min(SNAPSHOT_CHUNK));
         let mut cursor = from_seq;
         let mut has_more = false;
         'outer: loop {
@@ -433,7 +456,8 @@ impl RingBuffer {
         lo: u64,
         limit: usize,
     ) -> (Vec<LogLine>, bool) {
-        let mut out: Vec<LogLine> = Vec::with_capacity(limit);
+        // IPC limit 是调用方输入，不能直接拿来预分配，避免异常的大 limit 造成无谓 OOM。
+        let mut out: Vec<LogLine> = Vec::with_capacity(limit.min(SNAPSHOT_CHUNK));
         let mut has_more = false;
         let mut end_excl = start.saturating_add(1);
         'outer: loop {
@@ -484,6 +508,7 @@ impl RingBuffer {
     pub(crate) fn clear(&self) {
         let mut state = self.lock_state();
         state.buf.clear();
+        state.tags.clear();
         // seq 不回退：防止旧批次/旧回补被误判为新数据
     }
 
@@ -492,9 +517,8 @@ impl RingBuffer {
         self.lock_state().buf.len()
     }
 
-    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.lock_state().buf.is_empty()
     }
 
     /// 当前已分配的最大 seq（UI 判断滞后量的参考）。空环为 0（`next_seq` 的饱和下界）。
@@ -596,6 +620,12 @@ mod tests {
         assert_eq!(bwd.iter().map(|l| l.seq).collect::<Vec<_>>(), vec![7, 9]);
         assert!(more_b, "backward 还有更多命中");
         assert_eq!(ring.bounds(), (0, 9));
+
+        // 异常大的 IPC limit 不得按请求值预分配，也应按环内实际行数返回。
+        let (all, more_all) =
+            ring.query_filtered(&LogFilter::default(), 0, u64::MAX, usize::MAX, false);
+        assert_eq!(all.len(), 10);
+        assert!(!more_all);
     }
 
     #[test]
@@ -925,5 +955,26 @@ mod tests {
             })
             .seq;
         assert!(ring.tag_ptr_eq(a, b));
+    }
+
+    #[test]
+    fn evicted_and_cleared_tags_are_released() {
+        let ring = RingBuffer::new(2);
+        for tag in ["A", "B"] {
+            ring.push(LogLine {
+                tag: tag.into(),
+                ..LogLine::default()
+            });
+        }
+        assert_eq!(ring.tag_pool_len(), 2);
+
+        ring.push(LogLine {
+            tag: "C".into(),
+            ..LogLine::default()
+        });
+        assert_eq!(ring.tag_pool_len(), 2, "淘汰行的 Tag 不得继续驻留");
+
+        ring.clear();
+        assert_eq!(ring.tag_pool_len(), 0, "清空环时必须释放 Tag 池");
     }
 }

@@ -74,6 +74,9 @@ async fn run_loop(
     // 最近一次已上报的 (entries, degraded)。成功与失败共用同一变化检测：
     // 失败只上报一次 degraded=true；恢复时即使 entries 与失败前相同也因 degraded 翻回 false 而重报。
     let mut last_reported: Option<(Vec<ProcessEntry>, bool)> = None;
+    // 诊断日志按实际观察到的降级状态去重，不能复用 last_reported：事件队列满时
+    // last_reported 必须停在旧值以便重试，但失败原因仍不应每拍刷屏。
+    let mut last_degraded: Option<bool> = None;
 
     loop {
         tokio::select! {
@@ -85,20 +88,34 @@ async fn run_loop(
             Ok(entries) => ((entries, false), None),
             Err(err) => ((Vec::new(), true), Some(err)),
         };
+        let degraded_changed = last_degraded != Some(reported.1);
+        last_degraded = Some(reported.1);
         if !should_report(&last_reported, &reported) {
             continue;
         }
         if let Some(err) = &failure {
             // 只在降级状态翻转那一次记录原因，避免每拍刷屏；排障有据。
-            tracing::warn!(serial = %serial, error = %err, "进程索引刷新失败，降级为仅 PID 模式");
+            if degraded_changed {
+                tracing::warn!(serial = %serial, error = %err, "进程索引刷新失败，降级为仅 PID 模式");
+            }
         }
-        let _ = sink.try_send(AppEvent::ProcessIndex(ProcessIndexSnapshot {
+        let event = AppEvent::ProcessIndex(ProcessIndexSnapshot {
             serial: serial.clone(),
             generation,
             entries: reported.0.clone(),
             degraded: reported.1,
-        }));
-        last_reported = Some(reported);
+        });
+        match sink.try_send(event) {
+            Ok(()) => {
+                last_reported = Some(reported);
+            }
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                // 只有成功入队才推进去重基线。否则本次变化会在下一拍重试，避免
+                // 有界事件队列短暂拥塞把进程索引永久卡在旧快照。
+                tracing::debug!(serial = %serial, "进程索引事件队列已满，下一拍重试");
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => break,
+        }
     }
 }
 
