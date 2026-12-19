@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "fake-adb"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -5115,7 +5115,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-adb"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "thiserror 2.0.20",
  "tokio",
@@ -5128,7 +5128,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-adbtools"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "block2",
  "bzip2",
@@ -5174,7 +5174,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-domain"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -5186,7 +5186,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-download"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "futures-util",
  "reqwest 0.12.28",
@@ -5199,7 +5199,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-files"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "thiserror 2.0.20",
  "tokio",
@@ -5213,7 +5213,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-logsrv"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde_json",
  "thiserror 2.0.20",
@@ -5229,7 +5229,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-mirror"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "thiserror 2.0.20",
  "tokio",
@@ -5242,7 +5242,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-motion"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -5251,7 +5251,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-protocol"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -5259,7 +5259,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-runtime"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "libc",
  "thiserror 2.0.20",
@@ -5269,7 +5269,7 @@ dependencies = [
 
 [[package]]
 name = "yohu-search"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -5277,11 +5277,11 @@ dependencies = [
 
 [[package]]
 name = "yohu-textparsing"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "yohu-update"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
