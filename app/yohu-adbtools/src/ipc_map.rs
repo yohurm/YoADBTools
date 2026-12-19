@@ -181,17 +181,25 @@ pub fn ipc_mirror(e: MirrorError) -> IpcError {
             code: adb_code(&adb),
             message,
         },
-        MirrorError::Io(_) => ipc_code(IpcErrorCode::Internal, message),
+        MirrorError::ControlFull | MirrorError::Io(_) => ipc_code(IpcErrorCode::Internal, message),
+    }
+}
+
+pub(crate) fn ipc_log_read(e: crate::log_reads::ReadError) -> IpcError {
+    use crate::log_reads::ReadError;
+    match e {
+        ReadError::Cancelled => ipc_code(IpcErrorCode::Cancelled, yohu_runtime::TASK_CANCELLED),
+        ReadError::Failed => ipc_code(IpcErrorCode::Internal, "日志读取失败"),
     }
 }
 
 pub fn ipc_log(e: LogError) -> IpcError {
     match e {
-        LogError::Cancelled => ipc_code(IpcErrorCode::Cancelled, e.to_string()),
+        LogError::Cancelled => ipc_code(IpcErrorCode::Cancelled, yohu_runtime::TASK_CANCELLED),
         LogError::Adb(adb) => ipc_adb(&adb),
-        LogError::WindowNotRegistered => ipc_code(IpcErrorCode::NotFound, e.to_string()),
-        LogError::ExportDir => ipc_code(IpcErrorCode::Internal, e.to_string()),
-        LogError::ExportStamp => ipc_code(IpcErrorCode::Internal, e.to_string()),
+        LogError::RingNotRegistered => ipc_code(IpcErrorCode::NotFound, "该设备尚未开始日志采集"),
+        LogError::ExportDir => ipc_code(IpcErrorCode::Internal, "未指定导出目录"),
+        LogError::ExportStamp => ipc_code(IpcErrorCode::Internal, "无法生成导出时间戳"),
         LogError::ExportIo { .. } | LogError::ExportJoin => {
             ipc_code(IpcErrorCode::Internal, "日志导出失败")
         }
@@ -248,20 +256,28 @@ pub fn ipc_dnd(e: DndError) -> IpcError {
     }
 }
 
+pub(crate) fn ipc_paste(e: crate::paste_service::PasteError) -> IpcError {
+    use crate::paste_service::PasteError;
+    match e {
+        PasteError::Clipboard(err) => ipc_clipboard(err),
+        PasteError::Control(err) => ipc_mirror(err),
+        PasteError::File(err) => ipc_file(err),
+        PasteError::TooLarge => ipc_code(IpcErrorCode::ClipboardTooLong, "内容超过暂存上限"),
+        PasteError::Staging => ipc_code(IpcErrorCode::Internal, "无法暂存剪贴板文件"),
+        PasteError::Cancelled => ipc_code(IpcErrorCode::Cancelled, yohu_runtime::TASK_CANCELLED),
+    }
+}
+
 pub fn ipc_clipboard(e: ClipboardError) -> IpcError {
     match e {
         ClipboardError::Files(f) => ipc_file(f),
-        other => {
-            let code = match &other {
-                ClipboardError::Busy => IpcErrorCode::ClipboardBusy,
-                ClipboardError::Unsupported => IpcErrorCode::ClipboardUnsupported,
-                ClipboardError::Empty => IpcErrorCode::ClipboardEmpty,
-                ClipboardError::TooLong { .. } => IpcErrorCode::ClipboardTooLong,
-                ClipboardError::Host => IpcErrorCode::Internal,
-                ClipboardError::Files(_) => unreachable!("Files 已在外层匹配"),
-            };
-            ipc_code(code, other.to_string())
-        }
+        ClipboardError::Busy => ipc_code(IpcErrorCode::ClipboardBusy, "剪贴板被占用"),
+        ClipboardError::Unsupported => ipc_code(
+            IpcErrorCode::ClipboardUnsupported,
+            "剪贴板仅支持 Windows 与 macOS",
+        ),
+        ClipboardError::Empty => ipc_code(IpcErrorCode::ClipboardEmpty, "剪贴板里没有可粘贴的内容"),
+        ClipboardError::Host => ipc_code(IpcErrorCode::Internal, "剪贴板操作失败"),
     }
 }
 
@@ -465,10 +481,10 @@ mod tests {
     }
 
     #[test]
-    fn log_window_not_registered_is_not_found() {
-        let e = ipc_log(LogError::WindowNotRegistered);
+    fn log_ring_not_registered_is_not_found() {
+        let e = ipc_log(LogError::RingNotRegistered);
         assert_eq!(e.code, IpcErrorCode::NotFound);
-        assert_eq!(e.message, "日志窗口未登记");
+        assert_eq!(e.message, "该设备尚未开始日志采集");
     }
 
     #[test]

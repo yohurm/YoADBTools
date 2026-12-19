@@ -34,8 +34,8 @@ pub enum LogError {
     ExportDir,
     #[error("日志导出任务失败")]
     ExportJoin,
-    #[error("日志窗口未登记")]
-    WindowNotRegistered,
+    #[error("日志环未登记")]
+    RingNotRegistered,
 }
 
 pub struct CaptureService {
@@ -176,8 +176,8 @@ mod tests {
 
     /// 错误只分类：每个变体一句话，不带邻层 `Display` 拼接。
     #[test]
-    fn window_not_registered_is_a_real_classification() {
-        let err = LogError::WindowNotRegistered;
-        assert_eq!(err.to_string(), "日志窗口未登记");
+    fn ring_not_registered_is_a_real_classification() {
+        let err = LogError::RingNotRegistered;
+        assert_eq!(err.to_string(), "日志环未登记");
     }
 }

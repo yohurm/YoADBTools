@@ -38,6 +38,14 @@ struct MirrorSlot {
     frames: Arc<FramePipe>,
 }
 
+impl MirrorSlot {
+    fn accepts_control(&self, generation: u64) -> bool {
+        self.control
+            && slot::is_live(Some(self.phase))
+            && slot::same_generation(self.generation, generation)
+    }
+}
+
 struct Inner {
     slots: HashMap<String, MirrorSlot>,
     next_generation: u64,
@@ -348,14 +356,33 @@ impl MirrorService {
         self.changed.notify_waiters();
     }
 
-    /// `serial` 当前槽位的世代是否就是 `generation`（且 Live）。投屏剪贴板门控用。
-    ///
-    /// 不直接比较槽位字段：世代与相位的判定只走 [`Self::session_rows`]，
-    /// 那已是「什么算活跃会话」的唯一投影（`error.rs` 的守卫测试盯着这点）。
-    pub fn has_generation(&self, serial: &str, generation: u64) -> bool {
-        self.session_rows()
-            .into_iter()
-            .any(|row| row.serial == serial && row.generation == generation)
+    /// 只认可在播、可控且与输入来源同代的会话。
+    pub fn can_control(&self, serial: &str, generation: u64) -> bool {
+        self.lock_inner()
+            .slots
+            .get(serial)
+            .is_some_and(|slot| slot.accepts_control(generation))
+    }
+
+    /// 一次明确的用户操作占一个队列槽位。整组入队或整组失败，不允许只留下按下事件。
+    pub fn enqueue_controls(
+        &self,
+        serial: &str,
+        generation: u64,
+        messages: &[MirrorControlMessage],
+    ) -> Result<(), MirrorError> {
+        let bytes = messages.iter().flat_map(crate::control::encode).collect();
+        let inner = self.lock_inner();
+        let slot = inner.slots.get(serial).ok_or(MirrorError::NotLive)?;
+        if !slot.accepts_control(generation) {
+            return Err(MirrorError::NoControl);
+        }
+        let tx = slot.control_tx.as_ref().ok_or(MirrorError::NoControl)?;
+        tx.try_send(ControlCmd::Send(bytes))
+            .map_err(|err| match err {
+                mpsc::error::TrySendError::Full(_) => MirrorError::ControlFull,
+                mpsc::error::TrySendError::Closed(_) => MirrorError::NoControl,
+            })
     }
 
     /// Starting 与 Live。Stopping 不进投影。
@@ -884,6 +911,48 @@ mod tests {
 
         svc.republish("missing").await;
         assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn discrete_controls_are_one_ordered_write_or_an_explicit_error() {
+        let svc = test_service();
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut slot = test_slot(Phase::Live);
+        slot.control = true;
+        slot.control_tx = Some(tx);
+        svc.lock_inner().slots.insert("S".into(), slot);
+        let group = [true, false].map(|down| MirrorControlMessage::Key {
+            keycode: yohu_protocol::android_key::V,
+            down,
+            repeat: 0,
+            meta_state: yohu_protocol::android_meta::CTRL,
+        });
+        assert!(matches!(
+            svc.enqueue_controls("S", 2, &group),
+            Err(MirrorError::NoControl)
+        ));
+        svc.enqueue_controls("S", 1, &group).unwrap();
+        assert!(matches!(
+            svc.enqueue_controls("S", 1, &group),
+            Err(MirrorError::ControlFull)
+        ));
+        let ControlCmd::Send(bytes) = rx.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            bytes,
+            [
+                crate::control::encode(&group[0]),
+                crate::control::encode(&group[1])
+            ]
+            .concat()
+        );
+        assert!(rx.try_recv().is_err());
+        drop(rx);
+        assert!(matches!(
+            svc.enqueue_controls("S", 1, &group),
+            Err(MirrorError::NoControl)
+        ));
     }
 
     #[tokio::test]

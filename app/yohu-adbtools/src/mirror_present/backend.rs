@@ -7,7 +7,7 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 
 use yohu_mirror::FramePipe;
-use yohu_protocol::{AppEvent, MirrorLayout, PresentBindState};
+use yohu_protocol::{AppEvent, MirrorLayout, PresentBindState, PresentHoleAction};
 
 use super::stage_copy::present_unavailable_copy;
 use super::PresentError;
@@ -212,13 +212,18 @@ impl PresentBind {
         }
     }
 
-    pub fn hole(&self) -> (String, String) {
+    pub fn hole(&self) -> (String, String, PresentHoleAction) {
         match self {
             Self::Failed(err) => {
                 let (title, body) = present_unavailable_copy(&err.to_string());
-                (title.to_string(), body)
+                let action = match err {
+                    #[cfg(target_os = "linux")]
+                    super::PresentError::OpenH264Missing => PresentHoleAction::DownloadOpenh264,
+                    _ => PresentHoleAction::None,
+                };
+                (title.to_string(), body, action)
             }
-            _ => (String::new(), String::new()),
+            _ => (String::new(), String::new(), PresentHoleAction::None),
         }
     }
 }
@@ -252,12 +257,12 @@ pub(crate) fn publish_bind(
     events: &Option<tokio::sync::mpsc::Sender<AppEvent>>,
     serial: &str,
 ) {
-    let (bind, hole_title, hole_body) = {
+    let (bind, hole_title, hole_body, present_action) = {
         let mut guard = slot.lock().expect("present bind poisoned");
         *guard = next;
         let bind = guard.wire();
-        let (hole_title, hole_body) = guard.hole();
-        (bind, hole_title, hole_body)
+        let (hole_title, hole_body, present_action) = guard.hole();
+        (bind, hole_title, hole_body, present_action)
     };
     if let Some(tx) = events {
         let _ = tx.blocking_send(AppEvent::MirrorPresent {
@@ -265,6 +270,7 @@ pub(crate) fn publish_bind(
             bind,
             hole_title,
             hole_body,
+            present_action,
         });
     }
 }
@@ -348,6 +354,7 @@ mod tests {
                 bind: wire,
                 hole_title,
                 hole_body,
+                ..
             } => {
                 assert_eq!(serial, "S1");
                 assert_eq!(wire, yohu_protocol::PresentBindState::Failed);

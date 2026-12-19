@@ -11,6 +11,7 @@
 //! | `log.packageSnapshot` | 必须在线 | 要跑 `pm list packages` |
 //! | `log.capture.stop` | 离线可用 | 掉线也必须能收口（收口是本层职责） |
 //! | `log.capture.status` | 离线可用 | 对账入口，掉线后 UI 仍需读世代 |
+//! | `log.query` | 离线可用 | 环上过滤分页 |
 //! | `log.range` | 离线可用 | 纯内存环读取（列式二进制帧，ADR-v6-049），不碰设备 |
 //! | `log.export` | 离线可用 | 导出的是本机环快照，不碰设备 |
 //! | `log.clear` | 离线可用 | 诊断入口：只清本机环与窗口索引，不发 `logcat -c` |
@@ -22,7 +23,7 @@ use tauri::State;
 use crate::commands::{ipc_adb, ipc_log, ipc_session};
 use crate::state::AppState;
 use yohu_protocol::{
-    CaptureStart, CaptureStatus, ExportRequest, ExportResult, IpcError, IpcErrorCode, LogQueryPage,
+    CaptureStart, CaptureStatus, ExportRequest, ExportResult, IpcError, LogQueryPage,
     LogQueryRequest, LogRangeRequest, ProcessEntry,
 };
 
@@ -78,15 +79,10 @@ pub async fn log_range(
     state: State<'_, AppState>,
     req: LogRangeRequest,
 ) -> Result<tauri::ipc::Response, IpcError> {
-    let capture = std::sync::Arc::clone(&state.capture);
-    let serial = req.serial;
-    let from_seq = req.from_seq;
-    let limit = req.limit as usize;
-    let bytes =
-        tauri::async_runtime::spawn_blocking(move || capture.range_bytes(&serial, from_seq, limit))
-            .await
-            .unwrap_or_default();
-    Ok(tauri::ipc::Response::new(bytes))
+    crate::log_reads::range(&state.capture, req)
+        .await
+        .map(tauri::ipc::Response::new)
+        .map_err(crate::ipc_map::ipc_log_read)
 }
 
 /// core 侧过滤分页（ADR-v6-050）：UI 只持视口，过滤/分页在 core。纯内存读，离线可用。
@@ -95,13 +91,9 @@ pub async fn log_query(
     state: State<'_, AppState>,
     req: LogQueryRequest,
 ) -> Result<LogQueryPage, IpcError> {
-    let capture = std::sync::Arc::clone(&state.capture);
-    tauri::async_runtime::spawn_blocking(move || capture.query(req))
+    crate::log_reads::query(&state.capture, req)
         .await
-        .map_err(|e| IpcError {
-            code: IpcErrorCode::Internal,
-            message: format!("log.query 任务失败: {e}"),
-        })
+        .map_err(crate::ipc_map::ipc_log_read)
 }
 
 /// 导出环快照。`ExportResult.lines` 是过滤后实际写出的条数，原样回给调用方提示。

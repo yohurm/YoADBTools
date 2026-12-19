@@ -1,7 +1,7 @@
 //! 采集槽位状态机：Empty → Starting(gen) → Live(gen) → Stopping(gen) → Empty。
 //!
 //! 唯一持有槽位/世代状态与跟流监督。环由 [`crate::ring_store::RingStore`]、
-//! 窗口命中不再在 core：实时取数以设备环为唯一源（ADR-v6-049）；本类型只编排代际资源。
+//! 过滤分页由共享环处理（ADR-v6-050）；本类型只编排代际资源。
 //! 工人退出不得拆代际资源、不得发 Stopped；Stopped 只来自末 hold 的 stop / 掉线 / 永久失败 / Starting 放弃。
 //! start 仅对 Live **adopt**；Starting/Stopping 等待后再决定。新流才 `ring.clear()`。
 //! 控制面 `CaptureState` 带 generation 且 `send().await` 必达；批次仍 `try_send`。

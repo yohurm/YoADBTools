@@ -28,7 +28,9 @@ struct Ledger {
     /// `(serial, generation) → task_id`。
     tasks: HashMap<(String, u64), u32>,
     /// 该 serial 上有一次 `start` 尚未登记（`Stopped` 可能先到）。
-    inflight: HashSet<String>,
+    inflight: HashMap<String, usize>,
+    /// 单调递增的世代中，每台设备只保留最后一次清扫的上界。
+    swept: HashMap<String, u64>,
     /// 墓碑：该世代在登记之前就收口了，迟到的 `register` 不得再登记。
     closed: HashSet<(String, u64)>,
 }
@@ -42,7 +44,8 @@ impl RunLedger {
         Self {
             inner: Mutex::new(Ledger {
                 tasks: HashMap::new(),
-                inflight: HashSet::new(),
+                inflight: HashMap::new(),
+                swept: HashMap::new(),
                 closed: HashSet::new(),
             }),
         }
@@ -57,15 +60,24 @@ impl RunLedger {
     /// 与 `capture.start` 的调用配对：`begin` → `start().await` → [`Self::register_with`]，
     /// 失败分支必须 [`Self::abandon`]。
     pub(crate) fn begin(&self, serial: &str) {
-        self.lock().inflight.insert(serial.to_string());
+        *self.lock().inflight.entry(serial.to_string()).or_default() += 1;
     }
 
     /// `start` 在登记之前就失败（取消 / `logcat -c` 失败）：撤回在途标记，并丢掉该 serial
     /// 上可能已写的墓碑——那个世代永远不会登记，墓碑留着就是泄漏。
     pub(crate) fn abandon(&self, serial: &str) {
         let mut inner = self.lock();
-        inner.inflight.remove(serial);
-        inner.closed.retain(|(owner, _)| owner != serial);
+        Self::end_start(&mut inner, serial);
+    }
+
+    fn end_start(inner: &mut Ledger, serial: &str) {
+        if let Some(n) = inner.inflight.get_mut(serial) {
+            *n -= 1;
+            if *n == 0 {
+                inner.inflight.remove(serial);
+                inner.closed.retain(|(owner, _)| owner != serial);
+            }
+        }
     }
 
     /// 同一把锁内：撤在途标记 → 查墓碑 → 建任务 → 登记。
@@ -83,8 +95,13 @@ impl RunLedger {
     {
         let key = (serial.to_string(), generation);
         let mut inner = self.lock();
-        inner.inflight.remove(serial);
-        if inner.closed.remove(&key) {
+        let closed = inner.closed.contains(&key)
+            || inner
+                .swept
+                .get(serial)
+                .is_some_and(|last| generation <= *last);
+        Self::end_start(&mut inner, serial);
+        if closed || inner.tasks.contains_key(&key) {
             tracing::info!(
                 serial,
                 generation,
@@ -106,7 +123,7 @@ impl RunLedger {
         if let Some(task_id) = inner.tasks.remove(&key) {
             return Some(task_id);
         }
-        if inner.inflight.contains(serial) {
+        if inner.inflight.contains_key(serial) {
             inner.closed.insert(key);
         }
         None
@@ -119,17 +136,13 @@ impl RunLedger {
     pub(crate) fn sweep(&self, serial: &str, live: Option<u64>) -> Vec<u32> {
         let mut finished = Vec::new();
         let mut inner = self.lock();
-        let Ledger {
-            tasks,
-            inflight,
-            closed,
-        } = &mut *inner;
+        let Ledger { tasks, swept, .. } = &mut *inner;
         tasks.retain(|key, task_id| {
             if key.0 == serial && Some(key.1) != live {
                 finished.push(*task_id);
                 // 该世代已被清扫收口：迟到的 register 同样不得复活它。
-                closed.insert(key.clone());
-                inflight.remove(serial);
+                let last = swept.entry(key.0.clone()).or_default();
+                *last = (*last).max(key.1);
                 false
             } else {
                 true
@@ -153,7 +166,7 @@ impl RunLedger {
     /// 在途标记条数（测试用）。
     #[cfg(test)]
     pub(crate) fn inflight_len(&self) -> usize {
-        self.lock().inflight.len()
+        self.lock().inflight.values().sum()
     }
 }
 
@@ -166,6 +179,22 @@ impl Default for RunLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adopting_or_failing_does_not_forget_an_overlapping_start() {
+        let ledger = RunLedger::new();
+        ledger.begin("S");
+        ledger.begin("S");
+        ledger.close("S", 1);
+        ledger.abandon("S");
+        assert_eq!(ledger.inflight_len(), 1);
+        assert_eq!(
+            ledger.register_with("S", 1, || panic!("must not revive")),
+            RegisterOutcome::AlreadyClosed
+        );
+        assert_eq!(ledger.inflight_len(), 0);
+        assert_eq!(ledger.tombstone_len(), 0);
+    }
 
     #[test]
     fn close_before_register_writes_tombstone_and_blocks_registration() {
@@ -274,6 +303,21 @@ mod tests {
         rest.sort_unstable();
         assert_eq!(rest, vec![42], "槽位 Empty 时该 serial 全部收口");
         assert_eq!(ledger.registered_len(), 1, "别的 serial 不受影响");
+    }
+
+    #[test]
+    fn sweep_does_not_consume_a_new_start() {
+        let ledger = RunLedger::new();
+        for n in 1..=64 {
+            ledger.begin("S");
+            ledger.register_with("S", n, || 1);
+            ledger.begin("S");
+            assert_eq!(ledger.sweep("S", None), vec![1]);
+            assert_eq!(ledger.inflight_len(), 1);
+            ledger.abandon("S");
+        }
+        assert_eq!(ledger.lock().swept.len(), 1);
+        assert_eq!(ledger.tombstone_len(), 0);
     }
 
     /// 清扫收口的世代不得被迟到的 register 复活。

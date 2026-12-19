@@ -50,15 +50,7 @@ pub async fn mirror_input(
         return Ok(());
     }
     state.require_online(&req.serial).map_err(ipc_session)?;
-    // 世代校验：`0` 或与当前会话不符即丢（呈现层还会再按 `stage_serial` 挡一次）。
-    let matches = state.mirror.session_rows().into_iter().any(|row| {
-        row.serial == req.serial && req.generation != 0 && row.generation == req.generation
-    });
-    if !matches {
-        tracing::debug!(serial = %req.serial, generation = req.generation, "输入批次世代不符，整批丢弃");
-        return Ok(());
-    }
-    state.present.input(&req.serial, req.generation, req.events);
+    crate::mirror_sessions::input(&state, req);
     Ok(())
 }
 
@@ -72,19 +64,6 @@ pub async fn mirror_close_control(
     Ok(())
 }
 
-/// 本机 → 设备：读本机剪贴板 → `SET_CLIPBOARD(paste=false)` + 转发 `Ctrl+V`（只粘一次）。
-#[tauri::command(rename = "mirror.clipboard.paste")]
-pub async fn mirror_clipboard_paste(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    serial: String,
-) -> Result<crate::mirror_clipboard::PasteOutcome, IpcError> {
-    state.require_online(&serial).map_err(ipc_session)?;
-    crate::mirror_clipboard::paste(&app, &state, &serial)
-        .await
-        .map_err(crate::ipc_map::ipc_clipboard)
-}
-
 /// 把**指定文本**送进设备并粘贴一次（ADR-v6-052）。
 ///
 /// UI 捕获到非 ASCII（CJK / emoji）时走这条：`INJECT_TEXT` 送不了这些字形，
@@ -93,12 +72,11 @@ pub async fn mirror_clipboard_paste(
 pub async fn mirror_clipboard_send(
     state: State<'_, AppState>,
     serial: String,
+    generation: u64,
     text: String,
-) -> Result<crate::mirror_clipboard::PasteOutcome, IpcError> {
+) -> Result<MirrorPasteOutcome, IpcError> {
     state.require_online(&serial).map_err(ipc_session)?;
-    crate::mirror_clipboard::send(&state, &serial, &text)
-        .await
-        .map_err(crate::ipc_map::ipc_clipboard)
+    crate::paste_service::send(&state, &serial, generation, text).map_err(crate::ipc_map::ipc_paste)
 }
 
 /// v7 唯一粘贴入口：意图（Auto / Text / Files / Image / PasteAndSend / ClipboardOnly）。
@@ -109,18 +87,17 @@ pub async fn mirror_paste(
     req: MirrorPasteRequest,
 ) -> Result<MirrorPasteOutcome, IpcError> {
     state.require_online(&req.serial).map_err(ipc_session)?;
-    crate::mirror_clipboard::paste_intent(&app, &state, &req.serial, req.intent)
+    crate::paste_service::paste(&app, &state, req)
         .await
-        .map_err(crate::ipc_map::ipc_clipboard)
+        .map_err(crate::ipc_map::ipc_paste)
 }
 
 /// 剪贴板摘要（无正文）：菜单据此显示 `Text` / `Files` / `Image` 意图。
 #[tauri::command(rename = "mirror.clipboard.peek")]
 pub async fn mirror_clipboard_peek(app: tauri::AppHandle) -> Result<ClipSummary, IpcError> {
-    let snapshot = crate::clipboard::read(&app)
+    crate::paste_service::peek(&app)
         .await
-        .map_err(crate::ipc_map::ipc_clipboard)?;
-    Ok(yohu_domain::paste::ClipContent::from_snapshot(&snapshot).summary())
+        .map_err(crate::ipc_map::ipc_clipboard)
 }
 
 #[tauri::command(rename = "mirror.present.setActive")]

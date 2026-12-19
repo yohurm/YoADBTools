@@ -347,7 +347,7 @@ impl Live {
         let host = crate::mirror_present::lock_present(&self.host);
         let snap = host.layout_snap();
         let show = self.seat.failed.is_none() && snap.avail_w > 0 && snap.avail_h > 0;
-        let paint = stage_paint(&snap, show);
+        let paint = stage_paint(&snap, show, self.seat.failed);
         let yuv = if snap.video {
             host.paint_source().cloned()
         } else {
@@ -370,7 +370,7 @@ impl Live {
     }
 }
 
-fn stage_paint(snap: &LayoutSnap, show: bool) -> StagePaint {
+fn stage_paint(snap: &LayoutSnap, show: bool, failure: Option<PresentError>) -> StagePaint {
     StagePaint {
         show,
         avail_x: snap.avail_x,
@@ -395,7 +395,7 @@ fn stage_paint(snap: &LayoutSnap, show: bool) -> StagePaint {
         chrome: snap.chrome,
         loading: snap.loading,
         motion: snap.motion.clone(),
-        yield_web: crate::mirror_present::openh264_download_hole(&snap.description),
+        yield_web: failure == Some(PresentError::OpenH264Missing),
     }
 }
 

@@ -71,6 +71,8 @@ pub enum MirrorError {
     ServerFailed(#[from] ServerFault),
     #[error("当前会话为只读，无法注入控制")]
     NoControl,
+    #[error("投屏控制队列已满")]
+    ControlFull,
     #[error("设备没有进行中的投屏")]
     NotLive,
     #[error("{0}")]
@@ -87,7 +89,7 @@ impl MirrorError {
             Self::Adb(AdbError::BadExit { exit_code, .. }) => {
                 format!("投屏设备命令失败(退出码 {exit_code})")
             }
-            Self::Adb(AdbError::Io(_)) => "投屏设备通道失败".to_string(),
+            Self::Adb(AdbError::Io(_)) | Self::Io(_) => "投屏设备通道失败".to_string(),
             other => other.to_string(),
         }
     }

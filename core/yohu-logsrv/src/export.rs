@@ -8,7 +8,7 @@
 //!
 //! 「从未开始采集的窗口不得导出」是契约（`ExportRequest` 注释）。判定源是
 //! [`RingStore::try_ring`]：环是否存在即「是否登记过采集」。读路径不建环，
-//! 因此未登记的 serial 返回 [`LogError::WindowNotRegistered`]，不会静默写出空文件。
+//! 因此未登记的 serial 返回 [`LogError::RingNotRegistered`]，不会静默写出空文件。
 //!
 //! ## 快照边界固定
 //!
@@ -39,7 +39,7 @@ impl LogExporter {
     ) -> Result<ExportResult, LogError> {
         // 先判定登记：未登记直接失败，不猜目录、不写空文件。
         let Some(ring) = rings.try_ring(serial) else {
-            return Err(LogError::WindowNotRegistered);
+            return Err(LogError::RingNotRegistered);
         };
         let path = resolve_dest(dest, default_dir, serial)?;
         let through = ring.last_seq();
@@ -176,7 +176,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 契约：从未开始采集的 serial 不得导出——报 `WindowNotRegistered`，且不落盘。
+    /// 契约：从未开始采集的 serial 不得导出——报 `RingNotRegistered`，且不落盘。
     #[test]
     fn unregistered_serial_is_rejected_without_writing() {
         let dir = scratch("unregistered");
@@ -185,7 +185,7 @@ mod tests {
 
         let err = LogExporter::export(&rings, "NEVER", 0, &LogFilter::default(), Some(&out), None)
             .expect_err("未登记必须失败");
-        assert!(matches!(err, LogError::WindowNotRegistered));
+        assert!(matches!(err, LogError::RingNotRegistered));
         assert!(!out.exists(), "失败时不得留下空文件");
         assert!(
             rings.try_ring("NEVER").is_none(),

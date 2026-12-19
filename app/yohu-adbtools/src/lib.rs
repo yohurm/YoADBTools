@@ -18,7 +18,9 @@ mod ipc_map;
 mod ipc_update;
 mod library_store;
 mod limits;
+mod log_reads;
 mod mirror_clipboard;
+mod paste_service;
 mod mirror_plan;
 mod mirror_present;
 mod mirror_sessions;
@@ -35,6 +37,7 @@ mod settings_apply;
 mod settings_store;
 mod sidecar;
 mod state;
+mod system_service;
 mod tasks;
 mod terminal_eval;
 mod theme_spec;
@@ -411,7 +414,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::mirror::mirror_layout,
             commands::mirror::mirror_session,
             commands::task::task_list,
-            commands::mirror::mirror_clipboard_paste,
             commands::mirror::mirror_clipboard_send,
             commands::mirror::mirror_paste,
             commands::mirror::mirror_clipboard_peek,

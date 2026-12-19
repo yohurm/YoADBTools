@@ -75,12 +75,6 @@ pub enum PresentError {
     ScreenshotRead,
 }
 
-/// 缺文件说明里的这一句。洞上的下载按钮和「让网页盖住 GTK 子窗口」都认它。
-#[cfg(target_os = "linux")]
-pub(crate) fn openh264_download_hole(body: &str) -> bool {
-    body.contains("还没有单独下载的 OpenH264")
-}
-
 pub struct PresentHost {
     hevc_ok: AtomicBool,
     event_tx: tokio_mpsc::Sender<AppEvent>,
@@ -347,19 +341,28 @@ impl PresentHost {
     }
 
     /// 这一台的呈现绑定，以及无原生表面时洞里要画的句子。对不上舞台则为空。
-    pub fn hole_for(&self, serial: &str) -> (yohu_protocol::PresentBindState, String, String) {
+    pub fn hole_for(
+        &self,
+        serial: &str,
+    ) -> (
+        yohu_protocol::PresentBindState,
+        String,
+        String,
+        yohu_protocol::PresentHoleAction,
+    ) {
         let stage = lock_present(&self.inner).stage_serial.clone();
         if stage.as_deref().is_some_and(|current| current != serial) {
             return (
                 yohu_protocol::PresentBindState::Idle,
                 String::new(),
                 String::new(),
+                yohu_protocol::PresentHoleAction::None,
             );
         }
         let guard = self.present_bind.lock().expect("present bind poisoned");
         let bind = guard.wire();
-        let (title, body) = guard.hole();
-        (bind, title, body)
+        let (title, body, action) = guard.hole();
+        (bind, title, body, action)
     }
 
     /// 上次可回放 layout 上的暂停与全屏。serial 对不上则为关。

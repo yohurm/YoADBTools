@@ -16,7 +16,7 @@ use crate::{
 pub enum ClipboardDirection {
     /// 设备 → 本机（服务端 autosync 主动推）。
     DeviceToHost,
-    /// 本机 → 设备（`mirror.clipboard.paste`）。
+    /// 本机 → 设备（`mirror.clipboard.send` 或 `mirror.paste`）。
     HostToDevice,
 }
 
@@ -103,6 +103,8 @@ pub enum AppEvent {
         bind: crate::PresentBindState,
         hole_title: String,
         hole_body: String,
+        #[serde(default)]
+        present_action: crate::PresentHoleAction,
     },
     MirrorPainted {
         serial: String,

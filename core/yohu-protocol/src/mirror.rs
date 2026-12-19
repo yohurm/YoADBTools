@@ -37,6 +37,8 @@ pub struct MirrorSessionSnapshot {
     /// 洞内正文，与 `hole_title` 成对。
     #[serde(default)]
     pub hole_body: String,
+    #[serde(default)]
+    pub present_action: PresentHoleAction,
 }
 
 /// 启动结果（对标 [`crate::CaptureStart`]：adopt = 已有 Live 会话）。
@@ -264,6 +266,7 @@ pub enum PasteIntent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MirrorPasteRequest {
     pub serial: String,
+    pub generation: u64,
     pub intent: PasteIntent,
 }
 
@@ -291,6 +294,15 @@ pub struct MirrorPasteOutcome {
     pub refusal: Option<PasteRefusalKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+/// 可执行的呈现洞动作。文案仍由壳提供，UI 不解析错误句。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresentHoleAction {
+    #[default]
+    None,
+    DownloadOpenh264,
 }
 
 /// 壳内呈现绑定。与会话 `Live` 并列，不进 `yohu-mirror`。

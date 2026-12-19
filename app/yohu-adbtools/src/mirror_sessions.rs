@@ -12,12 +12,14 @@ use yohu_protocol::{MirrorSessionSnapshot, MirrorSessionState, MirrorStart, Mirr
 
 pub struct MirrorSessions {
     ledger: RunLedger,
+    pub(crate) pastes: crate::paste_service::PasteJobs,
 }
 
 impl MirrorSessions {
     pub fn new() -> Self {
         Self {
             ledger: RunLedger::new(),
+            pastes: Default::default(),
         }
     }
 }
@@ -37,7 +39,8 @@ pub fn snapshot(state: &AppState) -> Vec<MirrorSessionSnapshot> {
         .map(|row| {
             let (has_frame, painted_fps) = state.present.paint_for(&row.serial, row.generation);
             let (paused, fullscreen) = state.present.replay_flags(&row.serial);
-            let (present_bind, hole_title, hole_body) = state.present.hole_for(&row.serial);
+            let (present_bind, hole_title, hole_body, present_action) =
+                state.present.hole_for(&row.serial);
             MirrorSessionSnapshot {
                 serial: row.serial,
                 generation: row.generation,
@@ -54,9 +57,17 @@ pub fn snapshot(state: &AppState) -> Vec<MirrorSessionSnapshot> {
                 present_bind,
                 hole_title,
                 hole_body,
+                present_action,
             }
         })
         .collect()
+}
+
+/// 迟到输入直接丢弃，呈现层还要核对舞台设备。
+pub fn input(state: &AppState, req: yohu_protocol::MirrorInputBatch) {
+    if state.mirror.can_control(&req.serial, req.generation) {
+        state.present.input(&req.serial, req.generation, req.events);
+    }
 }
 
 /// 调用方已鉴权。
@@ -87,7 +98,9 @@ pub async fn start(state: &AppState, req: MirrorStartRequest) -> Result<MirrorSt
         adopted = result.adopted,
         "mirror.start 返回"
     );
-    if !result.adopted {
+    if result.adopted {
+        state.mirror_sessions.ledger.abandon(&serial);
+    } else {
         state
             .mirror_sessions
             .ledger
@@ -144,6 +157,7 @@ pub fn on_state(
     );
     match session_state {
         MirrorSessionState::Stopped | MirrorSessionState::Failed => {
+            state.mirror_sessions.pastes.stop(serial, generation);
             state.present.unbind(serial);
             finish(state, serial, generation);
         }
