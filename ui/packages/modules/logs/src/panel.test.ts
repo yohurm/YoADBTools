@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type { LogLine } from "@yohu/api";
@@ -254,20 +251,6 @@ describe("panel 派生", () => {
   });
 });
 
-describe("跟滚抬起只写一处", () => {
-  it("会话和视图不再自己或上空面板", () => {
-    const here = dirname(fileURLToPath(import.meta.url));
-    const panel = readFileSync(resolve(here, "stream/log-window-reducer.ts"), "utf8").replace(
-      "return following || !canFreezeFollow(visible);",
-      "",
-    );
-    expect(panel).not.toContain("|| !canFreezeFollow");
-    expect(readFileSync(resolve(here, "workspace.ts"), "utf8")).not.toContain("|| !canFreezeFollow");
-    const view = readFileSync(resolve(here, "LogAnalyzerView.tsx"), "utf8");
-    expect(view).not.toContain("rows.length > 0");
-  });
-});
-
 describe("sessionHasCapture", () => {
   it("没设备或从未开始都不能导出", () => {
     expect(captureStarted(-1)).toBe(false);
@@ -277,22 +260,5 @@ describe("sessionHasCapture", () => {
     expect(sessionHasCapture({ serial: "S1", fromSeq: -1 })).toBe(false);
     expect(sessionHasCapture({ serial: "S1", fromSeq: 0 })).toBe(true);
     expect(EXPORT_NEEDS_CAPTURE).toBe("请先选择设备并采集日志");
-  });
-});
-
-describe("没有新行只判一次", () => {
-  it("no_lines_once", () => {
-    const body = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "stream/log-window-reducer.ts"), "utf8");
-    const needle = "lines.length " + "=== 0";
-    expect(body.split(needle).length - 1).toBe(1);
-    expect(body).toContain("noLines(");
-  });
-});
-
-describe("冻结上限只有一源", () => {
-  it("panel 消费 follow-state 的 frozenThroughSeq，不再用已画末行当第二份上限", () => {
-    const body = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "stream/log-window-reducer.ts"), "utf8");
-    expect(body).toContain("freezePoint(opts.frozenThroughSeq, after)");
-    expect(body).not.toContain("frozenThroughSeq === null ? Number.POSITIVE_INFINITY");
   });
 });

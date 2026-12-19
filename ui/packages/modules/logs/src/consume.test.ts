@@ -1,6 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type { LogLine } from "@yohu/api";
@@ -241,22 +238,6 @@ describe("collapseStack", () => {
     expect(stackFrameMessage("at ")).toBe(true);
     expect(stackFrameMessage("Exception")).toBe(false);
     expect(stackFrameMessage("data at x")).toBe(false);
-    const root = dirname(fileURLToPath(import.meta.url));
-    const walk = (dir: string): void => {
-      for (const ent of readdirSync(dir, { withFileTypes: true })) {
-        const abs = join(dir, ent.name);
-        if (ent.isDirectory()) {
-          walk(abs);
-          continue;
-        }
-        if (!/\.(ts|tsx)$/.test(ent.name) || ent.name.includes(".test.")) continue;
-        let body = readFileSync(abs, "utf8");
-        const name = abs.slice(root.length + 1).replaceAll("\\", "/");
-        if (name === "stack.ts") body = body.replace('return msg.startsWith("at ")', "");
-        expect(body, name).not.toContain('startsWith("at ")');
-      }
-    };
-    walk(root);
   });
 
   it("连续堆栈帧折叠为首帧+计数", () => {

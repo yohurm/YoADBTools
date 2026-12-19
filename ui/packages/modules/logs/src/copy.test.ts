@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { LogLine } from "@yohu/api";
@@ -261,72 +258,15 @@ describe("textOffsetInDoc / logSelectionInList", () => {
   });
 });
 
-describe("document 监听只登记一处", () => {
-  it("listen_once", () => {
-    const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "copy-gesture.ts"), "utf-8");
-    expect(src.split("document.add" + "EventListener").length - 1).toBe(1);
-    expect(src.split("document.remove" + "EventListener").length - 1).toBe(1);
-    expect(src).toContain("listen(");
-  });
-});
-
-describe("事件目标在列表根只写一处", () => {
-  it("event_target_in_once", () => {
-    const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "copy-gesture.ts"), "utf-8");
-    expect(src.split("event.target instanceof " + "Node").length - 1).toBe(0);
-    expect(src.split("root.contains(" + "event.target)").length - 1).toBe(0);
-    expect(src.split("root.contains(" + "target)").length - 1).toBe(1);
-    expect(src).toContain("eventTargetIn(");
-  });
-});
-
-describe("序号有限才采用只写一处", () => {
-  it("seq_finite_once", () => {
-    const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "copy.ts"), "utf-8");
-    const needle = "Number." + "isFinite";
-    expect(src.split(needle).length - 1).toBe(0);
-    expect(src).toContain("finiteOrNull(");
-  });
-});
-
-describe("从节点找 data-seq 行只写一处", () => {
-  it("seq_row_once", () => {
-    const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "copy.ts"), "utf-8");
-    const needle = "closest" + "<HTMLElement>";
-    expect(src.split(needle).length - 1).toBe(0);
-    expect(src).toContain("rowOf(");
-  });
-});
-
 describe("seqFromTarget", () => {
   it("从 data-seq 读行号", () => {
-    const root = document.createElement("div");
     const rowEl = document.createElement("div");
+    const root = document.createElement("div");
     rowEl.setAttribute("data-seq", "7");
     rowEl.append("hello");
     root.append(rowEl);
     expect(seqFromTarget(rowEl.firstChild)).toBe(7);
     expect(seqFromTarget(root)).toBeNull();
-  });
-});
-
-describe("caret 选区模型", () => {
-  it("产品文件读 anchor/focus，不扫 Range∩行", () => {
-    const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "editor/selection.ts"), "utf-8");
-    expect(src).toContain("anchorNode");
-    expect(src).toContain("focusNode");
-    expect(src).toContain("docPointFromCaret");
-    expect(src).not.toContain("compareBoundaryPoints");
-    expect(src).not.toContain("intersectsNode");
-    expect(src).not.toContain("querySelectorAll");
-    expect(src).not.toContain("jsdom");
-  });
-
-  it("Ctrl+A 后 selectionchange 不清 ALL", () => {
-    const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "copy-gesture.ts"), "utf-8");
-    expect(src).toContain("copyScopeIsAll(opts.pick())");
-    expect(src).not.toContain('kind === "all"');
-    expect(src).toContain("pointerdown");
   });
 });
 

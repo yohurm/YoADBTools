@@ -195,8 +195,7 @@ const push = async (serial: string, lines: LogLine[]): Promise<void> => {
   appendedByStore.get(store)?.({ serial, last_seq: last });
   // 事件处理器启动的 catchUp 通过异步 logQuery 更新 store。等待其微任务链
   // 完成后再断言，测试与真实 Promise-only IPC 保持同一时序。
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 };
 
 afterEach(() => {
@@ -238,6 +237,7 @@ beforeEach(() => {
         serial: req.serial,
         lines,
         has_more: matched.length > lines.length,
+        ring_empty: all.length === 0,
         ring_first_seq: first,
         ring_last_seq: last,
       };
@@ -549,6 +549,14 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     await push("S1", [mk(0, { level: "I", msg: "info" }), mk(1, { level: "E", msg: "err" })]);
     await store.patchFilter(id, { levels: ["E"] });
     expect(store.state.sessions[0]!.visible.map((r) => r.line.msg)).toEqual(["err"]);
+  });
+
+  it("只有 seq=0 的环过滤后不会把旧行误当成空环保留", async () => {
+    const store = await liveStore();
+    const id = store.state.sessions[0]!.id;
+    await push("S1", [mk(0, { level: "I", msg: "info" })]);
+    await store.patchFilter(id, { levels: ["E"] });
+    expect(store.state.sessions[0]!.visible).toHaveLength(0);
   });
 
   it("后台丢推送后回前台 resumeVisible 从环补齐全部（切换应用场景）", async () => {
