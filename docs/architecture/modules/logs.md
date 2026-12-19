@@ -75,7 +75,7 @@ adb logcat -v long,uid,year
 - `capture_runs.rs` 是采集任务账本、环容量入口、默认导出目录和导出编排的 owner。
 - `log_reads.rs` 在 `spawn_blocking` 中执行环查询和原始范围读取，避免阻塞 Tauri 主线程。
 - `CaptureState`、`LogAppended` 和 `ProcessIndexSnapshot` 都带 serial。采集状态与进程索引都带 generation，UI 只接受当前或更高世代。
-- `LogQueryRequest` 的 `direction` 为 `forward` 或 `backward`。`has_more` 表示当前方向仍有命中，`ring_first_seq` 和 `ring_last_seq` 提供环边界。
+- `LogQueryRequest` 的 `direction` 为 `forward` 或 `backward`。`has_more` 表示当前方向仍有命中，`ring_empty` 明确区分空环与仅有 `seq=0` 的环，`ring_first_seq` 和 `ring_last_seq` 提供环边界。
 - IPC 错误经 `ipc_map` 映射为稳定分类码，设备进程、文件路径和系统错误原文不直接进入 UI 结果。
 
 ## UI 投影职责
