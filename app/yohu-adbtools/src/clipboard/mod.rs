@@ -12,6 +12,7 @@ mod cache;
 pub(crate) mod macos;
 pub(crate) mod model;
 pub(crate) use cache::cleanup_stale;
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 mod selection;
 pub(crate) use selection::FileSnapshot;
 #[cfg(any(windows, target_os = "macos"))]
@@ -39,6 +40,7 @@ pub enum ClipboardError {
     #[error(transparent)]
     Files(#[from] FileError),
     /// `OpenClipboard` 被别的进程占住。
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     #[error("剪贴板被占用")]
     Busy,
     /// 当前平台没有剪贴板实现。
@@ -49,6 +51,7 @@ pub enum ClipboardError {
     #[error("剪贴板里没有可粘贴的内容")]
     Empty,
     /// 系统剪贴板调用失败（不装 stderr / HRESULT 文本）。
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     #[error("剪贴板操作失败")]
     Host,
 }
@@ -68,6 +71,7 @@ pub(crate) struct ClipboardOwner {
 }
 
 /// 一次复制的会话目录 + 载荷。
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub(crate) struct Prepared {
     pub payload: VFilePayload,
     pub formats: Vec<ClipboardFormat>,
@@ -76,6 +80,7 @@ pub(crate) struct Prepared {
 }
 
 /// 准备载荷：`drag_roots` → 会话目录 → 直写判据 → 描述符树（按需后台展开）。
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub(crate) async fn prepare(
     app: &AppHandle,
     state: &AppState,
@@ -222,6 +227,7 @@ fn expand_on_owner(
 }
 
 /// `ClipboardItem` → `DragOutItem`（`drag_roots` 的入参）。
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn to_tree_items(items: &[ClipboardItem]) -> Vec<yohu_protocol::DragOutItem> {
     items
         .iter()
@@ -234,6 +240,7 @@ fn to_tree_items(items: &[ClipboardItem]) -> Vec<yohu_protocol::DragOutItem> {
 }
 
 /// 私有格式与进程内选择取自同一份清单。
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 fn device_source(
     serial: &str,
     generation: u64,
@@ -249,6 +256,7 @@ fn device_source(
 }
 
 /// `PlainText` 内容：每行一条设备绝对路径（与旧 `copyRemotePaths` 一致）。
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub(crate) fn plain_text_of(items: &[ClipboardItem]) -> String {
     let mut out = String::new();
     for item in items {

@@ -284,6 +284,7 @@ pub fn ipc_clipboard(e: ClipboardError) -> IpcError {
 /// `FileError` → `TransferFault`（树触顶等需要单独回报的分类）。
 ///
 /// `None` 表示该错误没有 wire 对应（不该出现在事件里）。
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn tree_fault_of(err: &FileError) -> Option<yohu_protocol::TransferFault> {
     match err {
         FileError::TreeLimit(limit) => {

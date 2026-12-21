@@ -15,6 +15,8 @@
 //! └── materialize.rs 全量物化（macOS 拖出 / 小数据直写 / 退出提交）
 //! ```
 
+#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+
 pub(crate) mod materialize;
 pub(crate) mod names;
 #[cfg(windows)]
@@ -42,6 +44,7 @@ pub(crate) struct VFilePayload {
     /// Windows `GetData` 在主线程同步 `block_on`，必须持运行时句柄。
     pub rt: tokio::runtime::Handle,
     /// 已全部物化（直写 / 退出提交成功）。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub materialized: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -51,11 +54,13 @@ impl VFilePayload {
     }
 
     /// 标记已全部物化：`CF_HDROP` 从此可用。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn mark_materialized(&self) {
         self.materialized
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn is_materialized(&self) -> bool {
         self.materialized.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -128,6 +133,7 @@ impl VFilePayload {
     }
 
     /// 清会话目录。`Drop` 之外也可能主动调用（退出提交后）。
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) fn clear_session_dir(&self) {
         if self.session_dir.exists() {
             let _ = std::fs::remove_dir_all(&self.session_dir);

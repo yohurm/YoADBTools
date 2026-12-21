@@ -5,6 +5,8 @@
 //! - 小数据直写（ADR-v6-051 §5.4，`CF_HDROP` 需要真路径）
 //! - 退出提交（ADR-v6-051 §5.3，UDMF 规范要求退出前把延迟数据落盘）
 
+#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+
 use std::fs;
 use std::path::Path;
 
@@ -37,9 +39,12 @@ fn local_fail(path: &Path) -> FileError {
 ///
 /// 纯函数，零 IO。阈值理由见架构文档：8 MB 在 USB 上约 1 秒，用户感受不到「复制卡了」；
 /// 16 项是因为 `CF_HDROP` 要一次 `GlobalAlloc` 装下所有路径。
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) const DIRECT_MAX_ITEMS: usize = 16;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) const DIRECT_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn should_write_direct(entries: &[yohu_files::TreeEntry]) -> bool {
     if entries.is_empty() || entries.len() > DIRECT_MAX_ITEMS {
         return false;
