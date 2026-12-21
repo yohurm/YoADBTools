@@ -14,8 +14,9 @@
 | [ipc.md](ipc.md) | invoke 命令、事件、背压 |
 | [youi.md](youi.md) | `@yohu/ui`（对外名 YoUI） |
 | [workbench.md](workbench.md) | `@yohu/workbench` + `apps/shell` |
-| [modules/](modules/) | terminal / files / logs / mirror / [download](modules/download.md) / [textparsing](modules/textparsing.md) / update / **device** / [device-wireless（方案）](modules/device-wireless.md) |
-| [adr/](adr/) | ADR-v6-001～054 |
+| [modules/](modules/) | terminal / files / [preview](modules/preview.md) / logs / mirror / [download](modules/download.md) / [textparsing](modules/textparsing.md) / update / **device** / [device-wireless（方案）](modules/device-wireless.md) |
+| [文件预览模块软件开发计划书](文件预览模块软件开发计划书.md) | 文件预览模块的架构、协议、缓存、测试和分阶段开发计划 |
+| [adr/](adr/) | ADR-v6-001～055 |
 | [UI设计系统-v6.md](UI设计系统-v6.md) | token / 密度 / 主题 |
 | [动画系统-v6.md](动画系统-v6.md) | 动效（ADR-v6-017） |
 | [右键菜单-v6.md](右键菜单-v6.md) | 右键引擎（ADR-v6-019） |

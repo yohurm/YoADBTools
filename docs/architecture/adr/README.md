@@ -58,3 +58,4 @@
 | [052](ADR-v6-052.md) | 投屏交互 | **已实施（core+壳+UI）：** `mirror.input` 一帧一包；鼠标语义（右键/中键/滚轮）；键盘两路；设备↔本机文本剪贴板（autosync + `SET_CLIPBOARD`，`paste=false` + 转发 `Ctrl+V`）；系统剪贴板复用既有 `clipboard/` 单 owner |
 | [053](ADR-v6-053.md) | 开发构建磁盘预算 | **已实施（2026-12-15）：** 根 `Cargo.toml` dev profile `debug="line-tables-only"` + `incremental=false` + `[profile.dev.package."*"] debug=false`；`scripts/check-cargo-profile.mjs` 钉 CI |
 | [054](ADR-v6-054.md) | 投屏粘贴 v7 | **已接受（2026-12-15）：** 键盘归属单一真源（`document.activeElement`）+ 剪贴板内容→能力→计划→执行五层管道；P0 键盘归属已实施，P1–P4 设计定稿（[投屏粘贴-v7.md](../投屏粘贴-v7.md)） |
+| [055](ADR-v6-055.md) | 文件预览资源协议与 P0 契约 | **已采纳：** 预览文件经过 `yohu-files` 安全复核后进入 `cache/previews`，WebView 只经窄 scope asset protocol 读取；协议使用 `serial + generation + id` 对账，文本、图片、音频和视频共用可取消缓存链路 |
