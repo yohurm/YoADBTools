@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use yohu_adb::{AdbClient, DeviceStatusHub, ToolResolver};
 use yohu_domain::{AppLog, CommandLibrary};
-use yohu_files::{FileBrowser, FileMutator, TransferRunner};
+use yohu_files::{FileBrowser, FileMutator, PreviewService, TransferRunner};
 use yohu_logsrv::CaptureService;
 use yohu_mirror::MirrorService;
 
@@ -21,6 +21,7 @@ pub(crate) struct AppServices {
     pub browser: FileBrowser,
     pub mutator: FileMutator,
     pub transfers: TransferRunner,
+    pub preview: PreviewService,
     pub settings: SettingsStore,
     pub paths: AppPaths,
     pub app_log: AppLog,

@@ -11,6 +11,7 @@ pub mod device;
 pub mod files;
 pub mod log;
 pub mod mirror;
+pub mod preview;
 pub mod settings;
 pub mod system;
 pub mod task;
@@ -19,5 +20,5 @@ pub mod update;
 
 pub use crate::ipc_map::{
     ipc_adb, ipc_catalog, ipc_clipboard, ipc_dnd, ipc_eval, ipc_file, ipc_group, ipc_library_store,
-    ipc_log, ipc_mirror, ipc_present, ipc_session, ipc_settings, ipc_update,
+    ipc_log, ipc_mirror, ipc_present, ipc_preview, ipc_session, ipc_settings, ipc_update,
 };

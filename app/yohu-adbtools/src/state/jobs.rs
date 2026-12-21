@@ -9,6 +9,7 @@ use crate::capture_runs::CaptureRuns;
 use crate::group_runs::GroupRuns;
 use crate::mirror_sessions::MirrorSessions;
 use crate::paste_runs::PasteJobs;
+use crate::preview_runs::PreviewRuns;
 use crate::transfer_runs::TransferRuns;
 use crate::update_runs::UpdateRuns;
 
@@ -20,6 +21,7 @@ pub(crate) struct AppJobs {
     pub update_runs: UpdateRuns,
     pub browse_runs: BrowseRuns,
     pub paste_jobs: PasteJobs,
+    pub preview_runs: PreviewRuns,
     /// 进行中的 OpenH264 下载。关掉开关时取走并取消。启动时不会往这里放任务。
     pub openh264_acquire: OpenH264Acquire,
 }

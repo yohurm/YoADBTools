@@ -32,6 +32,7 @@ mod openh264_acquire;
 mod panic_hook;
 mod paste_runs;
 mod paths;
+mod preview_runs;
 mod run_ledger;
 mod settings_apply;
 mod settings_store;
@@ -54,7 +55,7 @@ use tokio_util::sync::CancellationToken;
 
 use yohu_adb::{AdbClient, DeviceStatusHub, ToolResolver};
 use yohu_domain::AppLog;
-use yohu_files::{FileBrowser, FileMutator, TransferRunner};
+use yohu_files::{FileBrowser, FileMutator, PreviewService, TransferRunner};
 use yohu_logsrv::CaptureService;
 use yohu_mirror::MirrorService;
 use yohu_protocol::AppEvent;
@@ -203,6 +204,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             crate::dnd::cleanup_stale(&paths.drag_out_dir());
             crate::clipboard::cleanup_stale(&paths.clipboard_dir());
+            crate::preview_runs::cleanup_stale(&paths.preview_dir());
 
             // 2) 崩溃 hook（先于一切业务）
             panic_hook::install(paths.logs_dir.clone());
@@ -249,6 +251,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 text_sink,
             );
             let present = PresentHost::new(event_tx.clone(), std::sync::Arc::clone(&mirror));
+            let browser = FileBrowser::new(client.clone());
+            let transfers = TransferRunner::new(client.clone());
+            let preview =
+                PreviewService::new(browser.clone(), transfers.clone(), paths.preview_dir());
             // 呈现线程可能在设置热更新之前就绪：启动时按当前设置推一次输入映射。
             present.prime_input_mapping(&snapshot);
             #[cfg(target_os = "linux")]
@@ -266,9 +272,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     status,
                     mirror,
                     present: std::sync::Arc::clone(&present),
-                    browser: FileBrowser::new(client.clone()),
+                    browser,
                     mutator: FileMutator::new(client.clone()),
-                    transfers: TransferRunner::new(client.clone()),
+                    transfers,
+                    preview,
                     settings,
                     paths: paths.clone(),
                     app_log: AppLog::new(crate::limits::APP_LOG_CAP),
@@ -283,6 +290,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     update_runs: crate::update_runs::UpdateRuns::new(),
                     browse_runs: crate::browse_runs::BrowseRuns::new(),
                     paste_jobs: crate::paste_runs::PasteJobs::new(),
+                    preview_runs: crate::preview_runs::PreviewRuns::new(),
                     openh264_acquire: tokio::sync::Mutex::new(None),
                 },
                 shared: crate::state::AppShared {
@@ -402,6 +410,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::files::files_create,
             commands::files::files_rename,
             commands::files::files_drag_out,
+            commands::preview::files_preview_open,
+            commands::preview::files_preview_get,
+            commands::preview::files_preview_cancel,
+            commands::preview::files_preview_open_external,
+            commands::preview::files_preview_clear,
             commands::clipboard::clipboard_write,
             commands::clipboard::clipboard_read,
             commands::clipboard::clipboard_paste,
