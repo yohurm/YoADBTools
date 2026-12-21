@@ -1,6 +1,6 @@
 //! yohu-update — 应用更新检查 / 下载 / 覆盖安装。
 //!
-//! 固定 GitHub Releases（`yohurm/Windows-YoADBTools`）。
+//! 固定 GitHub Releases（`yohurm/YoADBTools`）。
 //! 检查默认静态 manifest / Atom（ADR-v6-035），REST 最后兜底。
 //! 说明纯文本经 `yohu-textparsing`（ADR-v6-036）：Atom HTML / REST Markdown。
 //! 检查与下载同一条编排：各自 `load_github_source`，失败上抛；

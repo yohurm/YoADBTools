@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn provider_constructs() {
-        let source = GitHubReleaseSource::new("yohurm", "Windows-YoADBTools").unwrap();
+        let source = GitHubReleaseSource::new("yohurm", "YoADBTools").unwrap();
         assert!(GitHubReleaseProvider::new(source).is_ok());
     }
 }

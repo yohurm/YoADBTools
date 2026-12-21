@@ -1,7 +1,7 @@
 use crate::error::UpdateError;
 
 pub const DEFAULT_OWNER: &str = "yohurm";
-pub const DEFAULT_REPO: &str = "Windows-YoADBTools";
+pub const DEFAULT_REPO: &str = "YoADBTools";
 
 /// GitHub 仓库坐标；token 仅用于 REST 兜底与私有 asset 下载（检查路径尽量无 token）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +37,7 @@ mod tests {
     #[test]
     fn empty_owner_rejected() {
         assert!(matches!(
-            GitHubReleaseSource::new(" ", "Windows-YoADBTools"),
+            GitHubReleaseSource::new(" ", "YoADBTools"),
             Err(UpdateError::NotConfigured)
         ));
     }

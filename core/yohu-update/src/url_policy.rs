@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn github_hosts_accept_release_and_cdn() {
         assert!(is_github_host(
-            "https://github.com/yohurm/Windows-YoADBTools/releases/download/v1/a.exe"
+            "https://github.com/yohurm/YoADBTools/releases/download/v1/a.exe"
         ));
         assert!(is_github_host(
             "https://api.github.com/repos/o/r/releases/assets/1"
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn authorization_header_matches_bearer_policy() {
-        let url = "https://github.com/yohurm/Windows-YoADBTools/releases/download/v1/a.exe";
+        let url = "https://github.com/yohurm/YoADBTools/releases/download/v1/a.exe";
         let h = super::authorization_header(url, "secret").expect("header");
         assert_eq!(h.0, "Authorization");
         assert_eq!(h.1, "Bearer secret");

@@ -375,16 +375,16 @@ describe("createUpdateStore.loadChannel", () => {
 
   it("读 update.info，失败留空", async () => {
     mocks.updateInfo.mockResolvedValueOnce({
-      remote: "yohurm/Windows-YoADBTools",
-      page_url: "https://github.com/yohurm/Windows-YoADBTools",
+      remote: "yohurm/YoADBTools",
+      page_url: "https://github.com/yohurm/YoADBTools",
     });
     const store = createUpdateStore();
     await store.loadChannel();
     expect(mocks.updateInfo).toHaveBeenCalledTimes(1);
-    expect(store.channel()?.remote).toBe("yohurm/Windows-YoADBTools");
+    expect(store.channel()?.remote).toBe("yohurm/YoADBTools");
 
     mocks.updateInfo.mockRejectedValueOnce({ code: "internal", message: "读失败" });
     await store.loadChannel();
-    expect(store.channel()?.remote).toBe("yohurm/Windows-YoADBTools");
+    expect(store.channel()?.remote).toBe("yohurm/YoADBTools");
   });
 });

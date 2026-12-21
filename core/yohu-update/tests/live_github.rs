@@ -17,7 +17,7 @@ fn win_platform(version: &str) -> PlatformInfo {
 #[ignore = "live GitHub: check + download"]
 async fn live_check_and_download_from_github() {
     let token = std::env::var("YOHU_GITHUB_TOKEN").unwrap_or_default();
-    let source = GitHubReleaseSource::new("yohurm", "Windows-YoADBTools")
+    let source = GitHubReleaseSource::new("yohurm", "YoADBTools")
         .expect("source")
         .with_token(token);
     let platform = win_platform("0.1.1");

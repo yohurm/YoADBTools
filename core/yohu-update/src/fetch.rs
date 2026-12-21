@@ -75,7 +75,7 @@ mod tests {
     use yohu_download::sha256_hex;
 
     fn source_with_token(token: &str) -> GitHubReleaseSource {
-        GitHubReleaseSource::new("yohurm", "Windows-YoADBTools")
+        GitHubReleaseSource::new("yohurm", "YoADBTools")
             .unwrap()
             .with_token(token)
     }

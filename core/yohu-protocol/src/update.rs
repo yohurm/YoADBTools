@@ -131,14 +131,14 @@ mod tests {
     #[test]
     fn channel_info_snake_case() {
         let v = serde_json::to_value(UpdateChannelInfo {
-            remote: "yohurm/Windows-YoADBTools".into(),
-            page_url: "https://github.com/yohurm/Windows-YoADBTools".into(),
+            remote: "yohurm/YoADBTools".into(),
+            page_url: "https://github.com/yohurm/YoADBTools".into(),
         })
         .unwrap();
-        assert_eq!(v["remote"], "yohurm/Windows-YoADBTools");
+        assert_eq!(v["remote"], "yohurm/YoADBTools");
         assert_eq!(
             v["page_url"],
-            "https://github.com/yohurm/Windows-YoADBTools"
+            "https://github.com/yohurm/YoADBTools"
         );
     }
 

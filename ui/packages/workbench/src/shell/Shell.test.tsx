@@ -239,8 +239,8 @@ beforeEach(() => {
   mocks.dialogSaveFile.mockResolvedValue({ ok: false, reason: "cancelled" });
   mocks.systemOpenPath.mockResolvedValue(undefined);
   mocks.updateInfo.mockResolvedValue({
-    remote: "yohurm/Windows-YoADBTools",
-    page_url: "https://github.com/yohurm/Windows-YoADBTools",
+    remote: "yohurm/YoADBTools",
+    page_url: "https://github.com/yohurm/YoADBTools",
   });
   mocks.updateCheck.mockResolvedValue({
     has_new_version: false,
@@ -248,7 +248,7 @@ beforeEach(() => {
     description: "",
     installer_url: null,
     installer_name: "",
-    page_url: "https://github.com/yohurm/Windows-YoADBTools",
+    page_url: "https://github.com/yohurm/YoADBTools",
     sha256: "",
     size_bytes: 0,
   });
@@ -951,7 +951,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
     });
     await mocks.updateInfo.mock.results[0]?.value;
     gotoSection("关于");
-    expect(screen.getByText("yohurm/Windows-YoADBTools")).toBeTruthy();
+    expect(screen.getByText("yohurm/YoADBTools")).toBeTruthy();
     expect(mocks.updateInfo).toHaveBeenCalledTimes(1);
   });
 
@@ -1044,7 +1044,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
       description: "修复若干问题",
       installer_url: "https://example.com/setup.exe",
       installer_name: "setup.exe",
-      page_url: "https://github.com/yohurm/Windows-YoADBTools",
+      page_url: "https://github.com/yohurm/YoADBTools",
       sha256: "",
       size_bytes: 0,
     });
@@ -1089,7 +1089,7 @@ describe("SettingsView（§4.4 设置分组卡片）", () => {
       description: "修复若干问题",
       installer_url: "https://example.com/setup.exe",
       installer_name: "setup.exe",
-      page_url: "https://github.com/yohurm/Windows-YoADBTools",
+      page_url: "https://github.com/yohurm/YoADBTools",
       sha256: "",
       size_bytes: 0,
     });

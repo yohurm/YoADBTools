@@ -477,8 +477,8 @@ describe("wire 契约：与 yohu-protocol serde 输出一致", () => {
 
   it("UpdateChannelInfo 字段为 snake_case", () => {
     const info: UpdateChannelInfo = {
-      remote: "yohurm/Windows-YoADBTools",
-      page_url: "https://github.com/yohurm/Windows-YoADBTools",
+      remote: "yohurm/YoADBTools",
+      page_url: "https://github.com/yohurm/YoADBTools",
     };
     expect(JSON.parse(JSON.stringify(info))).toEqual(info);
   });

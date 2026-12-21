@@ -11,7 +11,7 @@
 set -euo pipefail
 
 OWNER="${OWNER:-yohurm}"
-REPO="${REPO:-Windows-YoADBTools}"
+REPO="${REPO:-YoADBTools}"
 VERSION=""
 TAG=""
 NOTES=""

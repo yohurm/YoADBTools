@@ -79,12 +79,12 @@ mod tests {
     #[test]
     fn installer_file_name_from_github_asset() {
         let name = installer_file_name(
-            "https://github.com/yohurm/Windows-YoADBTools/releases/download/v0.1.2/YohuAdbTools_0.1.2_x64-setup.exe",
+            "https://github.com/yohurm/YoADBTools/releases/download/v0.1.2/YohuAdbTools_0.1.2_x64-setup.exe",
         )
         .unwrap();
         assert_eq!(name, "YohuAdbTools_0.1.2_x64-setup.exe");
         let dmg = installer_file_name(
-            "https://github.com/yohurm/Windows-YoADBTools/releases/download/v0.1.2/YohuAdbTools_0.1.2_aarch64.dmg",
+            "https://github.com/yohurm/YoADBTools/releases/download/v0.1.2/YohuAdbTools_0.1.2_aarch64.dmg",
         )
         .unwrap();
         assert_eq!(dmg, "YohuAdbTools_0.1.2_aarch64.dmg");
@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn installer_file_name_rejects_html_release_page() {
         assert!(matches!(
-            installer_file_name("https://github.com/yohurm/Windows-YoADBTools/releases/tag/v0.1.2"),
+            installer_file_name("https://github.com/yohurm/YoADBTools/releases/tag/v0.1.2"),
             Err(UpdateError::InvalidInstaller)
         ));
         assert!(matches!(

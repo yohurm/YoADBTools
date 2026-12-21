@@ -53,12 +53,12 @@ mod tests {
         let body = r#"{
             "tag_name": "v1.2.0",
             "body": "fix windows nsis",
-            "html_url": "https://github.com/yohurm/Windows-YoADBTools/releases/tag/v1.2.0",
+            "html_url": "https://github.com/yohurm/YoADBTools/releases/tag/v1.2.0",
             "draft": false,
             "assets": [
               {
                 "name": "YohuAdbTools_1.2.0_x64-setup.exe",
-                "browser_download_url": "https://github.com/yohurm/Windows-YoADBTools/releases/download/v1.2.0/YohuAdbTools_1.2.0_x64-setup.exe",
+                "browser_download_url": "https://github.com/yohurm/YoADBTools/releases/download/v1.2.0/YohuAdbTools_1.2.0_x64-setup.exe",
                 "size": 6081740,
                 "digest": "sha256:deadbeef"
               }

@@ -38,4 +38,4 @@ if ($Notes) {
 if ($LASTEXITCODE -ne 0) {
   throw "gh release create 失败（退出码 $LASTEXITCODE）"
 }
-Write-Host "已发布 https://github.com/yohurm/Windows-YoADBTools/releases/tag/$Tag"
+Write-Host "已发布 https://github.com/yohurm/YoADBTools/releases/tag/$Tag"

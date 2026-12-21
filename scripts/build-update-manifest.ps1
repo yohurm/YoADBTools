@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Version,
     [Parameter(Mandatory = $false)][string]$SetupPath = "",
     [string]$Owner = "yohurm",
-    [string]$Repo = "Windows-YoADBTools",
+    [string]$Repo = "YoADBTools",
     [string]$Tag = "",
     [string]$Notes = "",
     [string]$OutFile = "",

@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn api_and_atom_paths() {
-        let u = GitHubUrls::new("yohurm", "Windows-YoADBTools");
+        let u = GitHubUrls::new("yohurm", "YoADBTools");
         assert!(u.atom().ends_with("/releases.atom"));
         assert!(u.api_latest().contains("api.github.com"));
         assert!(u

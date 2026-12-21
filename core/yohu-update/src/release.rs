@@ -405,7 +405,7 @@ mod tests {
         let update = remote_from_release(
             "0.1.0",
             "",
-            "https://github.com/yohurm/Windows-YoADBTools",
+            "https://github.com/yohurm/YoADBTools",
             &[],
             &win64(),
         )
@@ -414,7 +414,7 @@ mod tests {
         assert!(update.installer_url.is_none());
         assert_eq!(
             update.page_url,
-            "https://github.com/yohurm/Windows-YoADBTools"
+            "https://github.com/yohurm/YoADBTools"
         );
     }
 }

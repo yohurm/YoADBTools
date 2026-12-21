@@ -1,7 +1,7 @@
 # 模块：应用更新
 
 - 能力：**`yohu-update`**（产品用例）+ **`yohu-download`**（HTTP 落盘，ADR-v6-034）+ **`yohu-textparsing`**（说明纯文本，ADR-v6-036）
-- 固定 GitHub Releases（`yohurm/Windows-YoADBTools`）；无更新源切换
+- 固定 GitHub Releases（`yohurm/YoADBTools`）；无更新源切换
 - **公开仓用户不必配置 token**；检查顺序见 ADR-v6-035（manifest → Atom → Web Latest → REST 兜底）
 - 仓库覆盖：环境变量 + `config/update.json`（不要把 PAT 打进安装包）
 - 安装包：打 `vX.Y.Z` 标签 → workflow 挂 NSIS / DMG / `.deb` 到 Release（ADR-v6-045）
