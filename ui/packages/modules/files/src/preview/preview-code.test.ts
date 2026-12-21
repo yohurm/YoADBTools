@@ -1,0 +1,23 @@
+import { describe, expect, it } from "vitest";
+
+import { CODE_HIGHLIGHT_LIMIT, codeLanguageForName, highlightCode } from "./preview-code";
+
+describe("代码预览语言和高亮", () => {
+  it("按源码扩展名选择常见语言", () => {
+    expect(codeLanguageForName("main.tsx")).toBe("typescript");
+    expect(codeLanguageForName("server.py")).toBe("python");
+    expect(codeLanguageForName("Cargo.RS")).toBe("rust");
+    expect(codeLanguageForName("notes.txt")).toBeUndefined();
+  });
+
+  it("返回虚拟节点树而不是 HTML 字符串", () => {
+    const tree = highlightCode("const value = 1", "typescript");
+    expect(tree?.some((node) => node.type === "element")).toBe(true);
+    expect(JSON.stringify(tree)).toContain("hljs-keyword");
+    expect(JSON.stringify(tree)).toContain("const");
+  });
+
+  it("大文件回退纯文本", () => {
+    expect(highlightCode("x".repeat(CODE_HIGHLIGHT_LIMIT + 1), "typescript")).toBeUndefined();
+  });
+});

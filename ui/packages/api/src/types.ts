@@ -379,6 +379,62 @@ export interface RemoteEntry {
   mtime?: string;
 }
 
+// ===== preview =====
+
+export type PreviewKind = "text" | "image" | "audio" | "video" | "unsupported";
+export type PreviewTextFormat = "plain" | "markdown" | "html" | "xml";
+export type PreviewState = "queued" | "running" | "ready" | "unsupported" | "failed" | "cancelled";
+export type PreviewFault =
+  | { kind: "not_attached" }
+  | { kind: "remote_not_found" }
+  | { kind: "not_a_file" }
+  | { kind: "permission_denied" }
+  | { kind: "too_large"; limit: number }
+  | { kind: "unsupported" }
+  | { kind: "device_offline"; serial: string }
+  | { kind: "timeout" }
+  | { kind: "io" }
+  | { kind: "cancelled" }
+  | { kind: "cache" }
+  | { kind: "encoding" }
+  | { kind: "internal" };
+
+export interface PreviewRequest {
+  serial: string;
+  generation: number;
+  path: string;
+}
+
+export interface PreviewTicket {
+  id: number;
+  serial: string;
+  generation: number;
+}
+
+export interface PreviewProgress {
+  id: number;
+  serial: string;
+  generation: number;
+  state: PreviewState;
+  preview_kind?: PreviewKind;
+  bytes: number;
+  total?: number;
+  fault?: PreviewFault;
+}
+
+export interface PreviewDescriptor {
+  id: number;
+  name: string;
+  kind: PreviewKind;
+  mime?: string;
+  size: number;
+  text_format?: PreviewTextFormat;
+  text?: string;
+  truncated: boolean;
+  /** 仅为应用预览缓存路径，先转换成 asset URL 再交给媒体元素。 */
+  asset_path?: string;
+}
+
 // ===== clipboard（ADR-v6-051）=====
 
 /** 一次复制/剪切的一条。清单里已有这些字段，不再 ls。 */
@@ -900,7 +956,8 @@ export type AppEvent =
       ok: boolean;
       truncated: boolean;
     }
-  | { kind: "updateProgress" } & UpdateProgress;
+  | { kind: "updateProgress" } & UpdateProgress
+  | { kind: "previewProgress" } & PreviewProgress;
 
 /** 文本剪贴板同步方向（与 yohu-protocol::ClipboardDirection 一致）。 */
 export type MirrorClipboardDirection = "device_to_host" | "host_to_device";
@@ -922,6 +979,7 @@ export const EVENT_NAMES = {
   mirrorPainted: "mirror/painted",
   mirrorClipboard: "mirror/clipboard",
   updateProgress: "update/progress",
+  previewProgress: "preview/progress",
 } as const;
 
 // ===== error =====

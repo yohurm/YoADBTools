@@ -11,7 +11,11 @@ import { ENTRY_NAME_EMPTY, ENTRY_NAME_SEPARATOR, entryIsDir, entryIsFile, entryI
 
 import {
   FILE_COLUMNS,
+  PREVIEW_DEFAULT_WIDTH,
+  PREVIEW_MAX_WIDTH,
+  PREVIEW_MIN_WIDTH,
   childPath,
+  clampPreviewWidth,
   defaultFileColWidths,
   fileColTemplate,
   fileColumnHeader,
@@ -179,6 +183,16 @@ describe("fileTypeLabel（类型列）", () => {
 describe("fileColTemplate", () => {
   it("前三列定宽，日期列吃剩余", () => {
     expect(fileColTemplate(defaultFileColWidths())).toBe("240px 72px 80px minmax(168px, 1fr)");
+  });
+});
+
+describe("预览栏宽度", () => {
+  it("限制在可操作范围并保持默认宽度", () => {
+    expect(PREVIEW_DEFAULT_WIDTH).toBe(240);
+    expect(clampPreviewWidth(Number.NaN)).toBe(PREVIEW_DEFAULT_WIDTH);
+    expect(clampPreviewWidth(PREVIEW_MIN_WIDTH - 1)).toBe(PREVIEW_MIN_WIDTH);
+    expect(clampPreviewWidth(PREVIEW_MAX_WIDTH + 1)).toBe(PREVIEW_MAX_WIDTH);
+    expect(clampPreviewWidth(321.6)).toBe(322);
   });
 });
 

@@ -320,10 +320,16 @@ describe("预览栏折叠", () => {
     expect(filesCss).not.toMatch(/\.yohu-files__stage[^}]*grid-template-columns/);
   });
 
-  it("锁宽在坞上，窗格不随槽变窄折行", () => {
+  it("拖动分隔线调整预览栏宽度", () => {
+    expect(fileView).toContain("YoColResizer");
+    expect(fileView).toContain('label="调节预览栏宽度"');
+    expect(fileView).toContain("setPreviewWidth");
+    expect(fileView).toContain("previewWidth");
+    expect(filesCss).toContain(".yohu-files__preview-resizer");
+    expect(filesCss).toContain(".yohu-files__preview-resizer .yohu-col-resizer");
     expect(fileView).toContain("yohu-files__preview-dock");
     expect(filesCss).toMatch(
-      /\.yohu-files__preview-dock\s*\{[^}]*width:\s*calc\(var\(--yohu-layout-page-gap\) \+ var\(--yohu-layout-preview\)\)/,
+      /\.yohu-files__preview-dock\s*\{[^}]*width:\s*var\(--yohu-layout-preview\)/,
     );
     expect(filesCss).toMatch(/\.yohu-files__preview-dock\s*\{[^}]*flex:\s*0 0 auto/);
     // 面板自己不再锁宽，否则会跟 YoPanel pane 变体的 flex 抢位。

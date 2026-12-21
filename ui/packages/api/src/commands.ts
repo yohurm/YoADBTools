@@ -54,6 +54,9 @@ import type {
   ClipboardSnapshot,
   ClipboardPasteRequest,
   ClipboardPasteTicket,
+  PreviewDescriptor,
+  PreviewRequest,
+  PreviewTicket,
 } from "./types";
 
 // ===== device =====
@@ -127,6 +130,21 @@ export const filesCreate = (req: PathOpRequest) => invoke<void>("files.create", 
 export const filesRename = (req: RenameRequest) => invoke<void>("files.rename", { req });
 
 export const filesDragOut = (req: DragOutRequest) => invoke<void>("files.dragOut", { req });
+
+export const filesPreviewOpen = (req: PreviewRequest) =>
+  invoke<PreviewTicket>("files.preview.open", { req });
+
+export const filesPreviewGet = (id: number) =>
+  invoke<PreviewDescriptor>("files.preview.get", { id });
+
+export const filesPreviewCancel = (id: number) =>
+  invoke<void>("files.preview.cancel", { id });
+
+export const filesPreviewOpenExternal = (id: number) =>
+  invoke<void>("files.preview.openExternal", { id });
+
+export const filesPreviewClear = (id: number) =>
+  invoke<void>("files.preview.clear", { id });
 
 // ===== clipboard（ADR-v6-051）=====
 

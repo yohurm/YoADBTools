@@ -5,10 +5,19 @@
 
 import { vi } from "vitest";
 
+Object.defineProperty(window, "__TAURI_INTERNALS__", {
+  configurable: true,
+  value: {
+    convertFileSrc: (path: string, protocol = "asset") =>
+      `${protocol}://localhost/${encodeURIComponent(path)}`,
+  },
+});
+
 vi.mock("@tauri-apps/api/event", () => ({
   listen: () => Promise.resolve(() => undefined),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: () => Promise.resolve(undefined),
+  convertFileSrc: (path: string, protocol = "asset") => `${protocol}://localhost/${encodeURIComponent(path)}`,
 }));

@@ -10,6 +10,7 @@ import {
   YoButton,
   YoChrome,
   YoCollapse,
+  YoColResizer,
   YoEmptyState,
   YoIconButton,
   YoPage,
@@ -47,7 +48,7 @@ import {
 } from "./keys";
 import { filesListMenu } from "./menu";
 import { previewToggleLabel } from "./preview-label";
-import { childPath } from "./model";
+import { PREVIEW_MAX_WIDTH, PREVIEW_MIN_WIDTH, childPath } from "./model";
 import { AddressSlot } from "./AddressSlot";
 import { listingStore } from "./listing";
 import { transferStore } from "./transfers";
@@ -339,10 +340,21 @@ export function FileView(props: DeviceSession) {
             </Show>
           </YoPanel>
         </div>
+        <Show when={previewShown()}>
+          <div class="yohu-files__preview-resizer">
+            <YoColResizer
+              width={listingStore.ui.previewWidth}
+              minWidth={PREVIEW_MIN_WIDTH}
+              maxWidth={PREVIEW_MAX_WIDTH}
+              label="调节预览栏宽度"
+              onWidthChange={(width) => listingStore.setPreviewWidth(width)}
+            />
+          </div>
+        </Show>
         <div class="yohu-files__preview-slot" data-drop="ignore">
           <YoCollapse open={previewShown()} axis="inline" recipe="panel" flex="hug">
-            <div class="yohu-files__preview-dock">
-              <PreviewPane />
+            <div class="yohu-files__preview-dock" style={{ width: `${listingStore.ui.previewWidth}px` }}>
+              <PreviewPane onDownload={startDownload} />
             </div>
           </YoCollapse>
         </div>

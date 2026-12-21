@@ -60,6 +60,9 @@ export const onMirrorClipboard = (h: (e: Extract<AppEvent, { kind: "mirrorClipbo
 export const onUpdateProgress = (h: (e: Extract<AppEvent, { kind: "updateProgress" }>) => void) =>
   on(EVENT_NAMES.updateProgress, h);
 
+export const onPreviewProgress = (h: (e: Extract<AppEvent, { kind: "previewProgress" }>) => void) =>
+  on(EVENT_NAMES.previewProgress, h);
+
 /**
  * 剪贴板事件（ADR-v6-051 §8.2）。两个事件名用 `/`（ADR-v6-020），
  * 且不并进 `AppEvent`（它们是剪贴板专有负载，不是全局事件流的一部分）。
