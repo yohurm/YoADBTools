@@ -25,11 +25,12 @@ mod tests {
 
     #[test]
     fn engine_freezes_snapshot() {
-        let docs: Vec<SearchDocument> =
-            serde_json::from_value(serde_json::from_str::<serde_json::Value>(include_str!(
-                "../testdata/search.json"
-            )).unwrap()["docs"].clone())
-            .expect("docs");
+        let docs: Vec<SearchDocument> = serde_json::from_value(
+            serde_json::from_str::<serde_json::Value>(include_str!("../testdata/search.json"))
+                .unwrap()["docs"]
+                .clone(),
+        )
+        .expect("docs");
         let mut live = docs[..1].to_vec();
         let engine = SearchEngine::new(live.clone());
         live.push(docs[1].clone());

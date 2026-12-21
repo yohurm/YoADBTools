@@ -32,7 +32,9 @@ use yohu_protocol::{AppEvent, CaptureStart, CaptureState};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     /// 未采集。`last_generation` 是该 serial 最近一次结束的世代（从未采过为 0）。
-    Empty { last_generation: u64 },
+    Empty {
+        last_generation: u64,
+    },
     Starting,
     Live,
     Stopping,
@@ -167,7 +169,10 @@ impl CaptureSlots {
 
     fn decide_start(&self, serial: &str) -> StartDecision {
         let mut inner = self.lock_inner();
-        let existing = inner.captures.get(serial).map(|slot| (slot.phase, slot.generation));
+        let existing = inner
+            .captures
+            .get(serial)
+            .map(|slot| (slot.phase, slot.generation));
         match existing {
             Some((Phase::Live, generation)) => StartDecision::Adopt(CaptureStart {
                 serial: serial.to_string(),
@@ -224,7 +229,8 @@ impl CaptureSlots {
         let mut inner = self.lock_inner();
         match inner.captures.get_mut(serial) {
             Some(slot)
-                if same_generation(slot.generation, generation) && slot.phase == Phase::Starting =>
+                if same_generation(slot.generation, generation)
+                    && slot.phase == Phase::Starting =>
             {
                 slot.batch_handle = Some(handle);
                 Ok(())
@@ -364,22 +370,16 @@ impl CaptureSlots {
         let serial_owned = serial.to_string();
         let follow_cancel = cancel.clone();
         let capture_handle = tokio::spawn(async move {
-            let end = supervise_follow(
-                adb,
-                serial_owned.clone(),
-                ring,
-                batcher,
-                follow_cancel,
-            )
-            .await;
+            let end =
+                supervise_follow(adb, serial_owned.clone(), ring, batcher, follow_cancel).await;
             if matches!(end, FollowEnd::Offline | FollowEnd::Terminal) {
-                slots
-                    .release_if_current(&serial_owned, my_generation)
-                    .await;
+                slots.release_if_current(&serial_owned, my_generation).await;
             }
         });
 
-        let index_handle = self.index.spawn(serial.to_string(), my_generation, cancel.clone());
+        let index_handle = self
+            .index
+            .spawn(serial.to_string(), my_generation, cancel.clone());
 
         let mut capture_handle = Some(capture_handle);
         let mut index_handle = Some(index_handle);
@@ -560,9 +560,7 @@ mod tests {
 
     #[test]
     fn empty_is_explicit_and_carries_last_generation() {
-        let empty = Phase::Empty {
-            last_generation: 7,
-        };
+        let empty = Phase::Empty { last_generation: 7 };
         assert!(empty.is_empty());
         assert!(!empty.occupies());
         assert_eq!(phase_name(empty), "Empty");
@@ -600,8 +598,8 @@ mod tests {
         assert_eq!(inner.captures["S"].phase, Phase::Live);
 
         // 相位与世代都对：转移成 Empty 并记住世代
-        let settled = CaptureSlots::settle_to_empty(&mut inner, "S", 3, &[Phase::Live])
-            .expect("应转移");
+        let settled =
+            CaptureSlots::settle_to_empty(&mut inner, "S", 3, &[Phase::Live]).expect("应转移");
         assert_eq!(settled.generation, 3);
         assert_eq!(
             inner.captures["S"].phase,
@@ -651,8 +649,9 @@ mod tests {
                     batch_handle: None,
                 },
             );
-            let settled = CaptureSlots::settle_to_empty(&mut inner, "S", generation, &[Phase::Live])
-                .expect("转移");
+            let settled =
+                CaptureSlots::settle_to_empty(&mut inner, "S", generation, &[Phase::Live])
+                    .expect("转移");
             let Phase::Empty { last_generation } = inner.captures["S"].phase else {
                 panic!("必须是 Empty");
             };

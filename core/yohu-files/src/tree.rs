@@ -207,7 +207,11 @@ fn require_entry_name(path: &RemotePath) -> Result<&str, FileError> {
 
 /// 目录在拖出清单里不带字节。符号链接是否目录仍由 `dir_flag` 决定。
 fn listed_size(is_dir: bool, size: u64) -> u64 {
-    if is_dir { 0 } else { size }
+    if is_dir {
+        0
+    } else {
+        size
+    }
 }
 
 /// 展开结果为空时带上调用方给出的第一条路径。

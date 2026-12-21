@@ -227,11 +227,11 @@ impl FileMutator {
                         TransferFault::AlreadyExists { path: raw.clone() },
                     ));
                 }
-                Err(other) => outcome
-                    .failed
-                    .push((raw.clone(), crate::transfer::wire_fault(&other).unwrap_or(
-                        TransferFault::RemoteFailed { path: raw.clone() },
-                    ))),
+                Err(other) => outcome.failed.push((
+                    raw.clone(),
+                    crate::transfer::wire_fault(&other)
+                        .unwrap_or(TransferFault::RemoteFailed { path: raw.clone() }),
+                )),
             }
         }
         Ok(outcome)

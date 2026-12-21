@@ -38,7 +38,11 @@ mod tests {
         let data: Fixture =
             serde_json::from_str(include_str!("../testdata/search.json")).expect("fixture");
         for (i, case) in data.tokenize.iter().enumerate() {
-            assert_eq!(normalize_search_query(&case.query), case.normalized, "norm {i}");
+            assert_eq!(
+                normalize_search_query(&case.query),
+                case.normalized,
+                "norm {i}"
+            );
             assert_eq!(tokenize_search_query(&case.query), case.tokens, "tok {i}");
         }
     }

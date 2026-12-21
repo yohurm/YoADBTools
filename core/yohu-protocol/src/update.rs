@@ -136,10 +136,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(v["remote"], "yohurm/YoADBTools");
-        assert_eq!(
-            v["page_url"],
-            "https://github.com/yohurm/YoADBTools"
-        );
+        assert_eq!(v["page_url"], "https://github.com/yohurm/YoADBTools");
     }
 
     #[test]

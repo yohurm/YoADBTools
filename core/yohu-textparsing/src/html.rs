@@ -16,9 +16,11 @@ impl Html {
             return true;
         }
         let lower = t.to_ascii_lowercase();
-        ["<p", "<li", "<ul", "<ol", "<div", "<br", "<h1", "<h2", "<strong", "<em", "<code"]
-            .iter()
-            .any(|tag| lower.contains(tag))
+        [
+            "<p", "<li", "<ul", "<ol", "<div", "<br", "<h1", "<h2", "<strong", "<em", "<code",
+        ]
+        .iter()
+        .any(|tag| lower.contains(tag))
     }
 
     /// 块标签变换行，`<li>` 变 `• `，其余标签删除。不解码实体。

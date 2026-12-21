@@ -3,7 +3,9 @@
 use crate::field::search_field_hit;
 use crate::score::{field_weight, kind_score};
 use crate::token::tokenize_search_query;
-use crate::types::{SearchCombine, SearchDocument, SearchEmpty, SearchHit, SearchMatch, SearchOptions};
+use crate::types::{
+    SearchCombine, SearchDocument, SearchEmpty, SearchHit, SearchMatch, SearchOptions,
+};
 
 fn match_document(
     doc: &SearchDocument,

@@ -158,11 +158,15 @@ async fn spawn_live(
     let stdin = child
         .stdin
         .take()
-        .ok_or(DeviceShellError::Failed(AdbError::Shell(ShellFault::NoStdin)))?;
+        .ok_or(DeviceShellError::Failed(AdbError::Shell(
+            ShellFault::NoStdin,
+        )))?;
     let stdout = child
         .stdout
         .take()
-        .ok_or(DeviceShellError::Failed(AdbError::Shell(ShellFault::NoStdout)))?;
+        .ok_or(DeviceShellError::Failed(AdbError::Shell(
+            ShellFault::NoStdout,
+        )))?;
     let stderr = child.stderr.take();
     let stderr_tail = Arc::new(Mutex::new(String::new()));
     let stderr_task = spawn_stderr_drain(stderr, Arc::clone(&stderr_tail));

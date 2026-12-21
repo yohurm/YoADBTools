@@ -85,9 +85,7 @@ impl DeviceStatusHub {
     }
 
     pub fn snapshot(&self, serial: &str) -> Option<DeviceStatus> {
-        self.lock_slots()
-            .get(serial)
-            .and_then(|s| s.status.clone())
+        self.lock_slots().get(serial).and_then(|s| s.status.clone())
     }
 
     pub fn snapshot_all(&self) -> Vec<DeviceStatus> {

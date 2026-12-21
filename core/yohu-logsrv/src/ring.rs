@@ -273,7 +273,12 @@ impl RingBuffer {
     /// `through` 是**内部**快照上界（导出先取一次 [`RingBuffer::last_seq`]，窗口登记取
     /// [`RingBuffer`] 的 `through` 取 `last_seq` 的前一位，不是 wire 字段：扫到 `through` 即止，
     /// 导出内容因此不随扫描期间的写入速率变化。
-    pub(crate) fn for_each_from(&self, from_seq: u64, through: u64, mut visit: impl FnMut(&LogLine)) {
+    pub(crate) fn for_each_from(
+        &self,
+        from_seq: u64,
+        through: u64,
+        mut visit: impl FnMut(&LogLine),
+    ) {
         let mut cursor = from_seq;
         loop {
             let chunk: Vec<LogLine> = {
@@ -440,7 +445,10 @@ impl RingBuffer {
             if chunk.len() < SNAPSHOT_CHUNK {
                 break;
             }
-            let next = chunk.last().map(|l| l.seq.saturating_add(1)).unwrap_or(cursor);
+            let next = chunk
+                .last()
+                .map(|l| l.seq.saturating_add(1))
+                .unwrap_or(cursor);
             if next <= cursor || next > hi {
                 break;
             }
@@ -658,7 +666,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "性能基准：cargo test -p yohu-logsrv perf_ --release -- --ignored --nocapture"]
     fn perf_snapshot_tail_is_o_limit() {
         let ring = RingBuffer::new(100_000);
         for i in 0..100_000u32 {
@@ -688,7 +695,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "性能基准：cargo test -p yohu-logsrv perf_ --release -- --ignored --nocapture"]
     fn perf_encode_100k_columnar() {
         let ring = RingBuffer::new(100_000);
         for i in 0..100_000u32 {
@@ -710,10 +716,8 @@ mod tests {
         assert!(!bytes.is_empty());
     }
 
-    /// 生成跨语言契约 fixture：`cargo test -p yohu-logsrv write_log_range_fixture -- --ignored`
-    /// 写入 `ui/packages/api/testdata/log-range.bin`，由 `log-range.test.ts` 解码校验。
+    /// 校验跨语言契约 fixture。二进制产物由 UI 契约测试共同消费。
     #[test]
-    #[ignore = "生成 fixture 用，手动运行一次并提交产物"]
     fn write_log_range_fixture() {
         let ring = RingBuffer::new(10);
         ring.push(LogLine {
@@ -737,12 +741,12 @@ mod tests {
             msg: "world".into(),
         });
         let bytes = ring.encode_range(0, 10);
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../ui/packages/api/testdata/log-range.bin"
+        let expected = include_bytes!("../../../ui/packages/api/testdata/log-range.bin");
+        assert_eq!(
+            bytes.as_slice(),
+            expected,
+            "跨语言 log range fixture 已漂移"
         );
-        std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
-        std::fs::write(path, &bytes).unwrap();
     }
 
     #[test]
@@ -812,7 +816,11 @@ mod tests {
                 }
             }
         });
-        assert_eq!(seen, (0..=9).collect::<Vec<u64>>(), "上界之后的行不得进入快照");
+        assert_eq!(
+            seen,
+            (0..=9).collect::<Vec<u64>>(),
+            "上界之后的行不得进入快照"
+        );
 
         // 新的一次遍历（重新取 through）能看到全部
         let mut all = Vec::new();

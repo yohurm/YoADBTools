@@ -351,10 +351,7 @@ async fn cancel_stops_long_running_stream() {
     assert!(service.status("R58M1234A").capturing);
 
     service.stop("R58M1234A").await;
-    assert!(
-        !service.status("R58M1234A").capturing,
-        "取消后采集应停止"
-    );
+    assert!(!service.status("R58M1234A").capturing, "取消后采集应停止");
     assert!(!snapshot_lines(&service, "R58M1234A").is_empty());
 }
 

@@ -18,6 +18,7 @@ pub use device_shell::{DeviceShell, DeviceShellError};
 pub use error::{AdbError, ShellFault};
 pub use parse::browse::{BrowseListRaw, BrowseParseError};
 pub use parse::readlink::ReadlinkF;
+pub use parse::{classify_remote_stderr, RemoteStderr};
 pub use shell::shell_quote;
 pub use status::DeviceStatusHub;
 #[cfg(target_os = "linux")]

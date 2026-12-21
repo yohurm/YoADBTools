@@ -76,7 +76,10 @@ fn find_named_file(dir: &Path, name: &std::ffi::OsStr, depth: usize) -> Option<P
                 return Some(path);
             }
         } else if file_type.is_dir() {
-            let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let dir_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
             if matches!(dir_name, "incremental" | ".fingerprint") {
                 continue;
             }

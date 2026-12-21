@@ -241,8 +241,8 @@ mod tests {
     fn missing_export_dir_is_not_an_io_error() {
         let rings = RingStore::new(100);
         rings.ensure_ring("S1");
-        let err = LogExporter::export(&rings, "S1", 0, &LogFilter::default(), None, None)
-            .unwrap_err();
+        let err =
+            LogExporter::export(&rings, "S1", 0, &LogFilter::default(), None, None).unwrap_err();
         assert!(matches!(err, LogError::ExportDir));
         assert_eq!(err.to_string(), "未指定导出目录");
         assert!(!err.to_string().contains("导出失败"));
@@ -261,9 +261,8 @@ mod tests {
         let rings = RingStore::new(100);
         rings.ensure_ring("S1").push(line(1, "keep"));
 
-        let result =
-            LogExporter::export(&rings, "S1", 0, &LogFilter::default(), None, Some(&dir))
-                .expect("export");
+        let result = LogExporter::export(&rings, "S1", 0, &LogFilter::default(), None, Some(&dir))
+            .expect("export");
         let name = Path::new(&result.path)
             .file_name()
             .expect("file name")
