@@ -30,7 +30,7 @@ pub struct Openh264Status {
 
 pub fn status(state: &AppState) -> Openh264Status {
     Openh264Status {
-        ready: state.present.openh264_located(),
+        ready: state.services.present.openh264_located(),
     }
 }
 
@@ -68,12 +68,12 @@ async fn acquire_linux(state: &AppState) -> Result<Openh264Status, IpcError> {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 async fn acquire_x64(state: &AppState) -> Result<Openh264Status, IpcError> {
     use std::sync::Arc;
-    if state.present.openh264_located() {
+    if state.services.present.openh264_located() {
         return Ok(Openh264Status { ready: true });
     }
-    let ticket = Arc::new(state.root_cancel.child_token());
+    let ticket = Arc::new(state.shared.root_cancel.child_token());
     {
-        let mut slot = state.openh264_acquire.lock().await;
+        let mut slot = state.jobs.openh264_acquire.lock().await;
         if slot.is_some() {
             return Err(ipc_code(IpcErrorCode::InvalidArgs, "OpenH264 正在下载"));
         }
@@ -81,7 +81,7 @@ async fn acquire_x64(state: &AppState) -> Result<Openh264Status, IpcError> {
     }
     let result = download_and_install(state, ticket.as_ref()).await;
     {
-        let mut slot = state.openh264_acquire.lock().await;
+        let mut slot = state.jobs.openh264_acquire.lock().await;
         if slot
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, &ticket))
@@ -100,7 +100,7 @@ async fn download_and_install(
     use yohu_download::{fetch, DownloadSpec};
     use yohu_protocol::dir;
     use yohu_update::user_agent;
-    let archive_dir = state.paths.cache_dir.join(dir::OPENH264);
+    let archive_dir = state.services.paths.cache_dir.join(dir::OPENH264);
     let archive = archive_dir.join(ARCHIVE_NAME);
     let spec = DownloadSpec {
         url: format!("http://{CISCO_HOST}/{ARCHIVE_NAME}"),
@@ -138,7 +138,7 @@ async fn download_and_install(
     if cancel.is_cancelled() {
         return Err(ipc_code(IpcErrorCode::Cancelled, "下载已取消"));
     }
-    let dest_dir = state.paths.data_root.join(dir::OPENH264);
+    let dest_dir = state.services.paths.data_root.join(dir::OPENH264);
     tokio::task::spawn_blocking(move || install_soname(&dest_dir, &decoded))
         .await
         .map_err(|e| ipc_code(IpcErrorCode::Internal, format!("安装 OpenH264 失败: {e}")))?

@@ -39,7 +39,7 @@ pub async fn eval(
             .ok_or_else(|| TerminalEvalError::CommandNotFound(req.command_id.clone()))?
     };
     let filled = definition.fill(&req.values)?;
-    run_definition(state.client.clone(), filled, req.serials).await
+    run_definition(state.services.client.clone(), filled, req.serials).await
 }
 
 /// 自定义命令行：对 `serials` 并行执行（不查库）。
@@ -51,7 +51,7 @@ pub async fn exec(
     if command.is_empty() {
         return Err(TerminalEvalError::EmptyCommand);
     }
-    run_raw(state.client.clone(), command, req.serials).await
+    run_raw(state.services.client.clone(), command, req.serials).await
 }
 
 async fn run_definition(
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn library_lock_sentence_once() {
-        let owner_line = "state.library.lock().expect(\"library lock poisoned\")";
+        let owner_line = ".library\n        .lock()\n        .expect(\"library lock poisoned\")";
         let needle = "library lock poisoned";
         let files = [
             include_str!("library_store.rs"),

@@ -38,7 +38,7 @@ pub fn snapshot(state: &AppState) -> Vec<DeviceInfo> {
 
 /// 启动时恢复上次目录，UI `device.list` 能马上画出卡片；随后扫描会整表替换。
 pub fn restore(state: &AppState) {
-    let path = state.paths.devices_catalog_file();
+    let path = state.services.paths.devices_catalog_file();
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(_) => return,
@@ -58,7 +58,7 @@ pub fn restore(state: &AppState) {
 }
 
 fn persist_catalog(state: &AppState, devices: &[DeviceInfo]) {
-    let path = state.paths.devices_catalog_file();
+    let path = state.services.paths.devices_catalog_file();
     match serde_json::to_vec(devices) {
         Ok(bytes) => {
             if let Err(e) = atomic_write(&path, bytes) {
@@ -71,7 +71,7 @@ fn persist_catalog(state: &AppState, devices: &[DeviceInfo]) {
 
 /// 立即 `adb start-server` + `devices -l`。并发调用合并为同一趟，禁止双开 daemon。
 pub async fn refresh(state: &AppState) -> CatalogResult {
-    let mut gate = state.catalog_gate.lock().await;
+    let mut gate = state.shared.catalog_gate.lock().await;
     if let Some(rx) = gate.as_ref() {
         let mut rx = rx.clone();
         drop(gate);
@@ -90,15 +90,16 @@ pub async fn refresh(state: &AppState) -> CatalogResult {
     drop(gate);
     let result = refresh_inner(state).await;
     let _ = tx.send(Some(result.clone()));
-    *state.catalog_gate.lock().await = None;
+    *state.shared.catalog_gate.lock().await = None;
     result
 }
 
 async fn refresh_inner(state: &AppState) -> CatalogResult {
     let t0 = Instant::now();
     let (scanned, adb_used) = state
+        .services
         .client
-        .devices_resilient(state.root_cancel.child_token())
+        .devices_resilient(state.shared.root_cancel.child_token())
         .await?;
     let previous = snapshot(state);
     let (devices, went_offline) = catalog_after_scan(&previous, scanned);
@@ -122,9 +123,10 @@ async fn refresh_inner(state: &AppState) -> CatalogResult {
         .map(|d| d.serial.clone())
         .collect();
 
-    state.status.sync_online(&online);
+    state.services.status.sync_online(&online);
 
     if let Err(e) = state
+        .shared
         .event_tx
         .send(AppEvent::DevicesChanged {
             devices: devices.clone(),
@@ -137,6 +139,7 @@ async fn refresh_inner(state: &AppState) -> CatalogResult {
     for serial in &went_offline {
         tracing::info!("设备掉线: {}", serial);
         let _ = state
+            .shared
             .event_tx
             .send(AppEvent::DeviceOffline {
                 serial: serial.clone(),
@@ -144,12 +147,12 @@ async fn refresh_inner(state: &AppState) -> CatalogResult {
             .await;
     }
 
-    let settings = state.settings.snapshot();
+    let settings = state.services.settings.snapshot();
     for device in &devices {
         if device_is_online(device.state) {
             let serial = device.serial.clone();
             let force = start_force_forward(&settings, &device.connection);
-            let mirror = Arc::clone(&state.mirror);
+            let mirror = Arc::clone(&state.services.mirror);
             tokio::spawn(async move {
                 mirror.warmup(&serial, force).await;
             });
@@ -159,10 +162,10 @@ async fn refresh_inner(state: &AppState) -> CatalogResult {
     if !went_offline.is_empty() {
         // 浏览关当时的槽（同拍）。采集/投屏 join 在后台；采集有世代门。
         crate::browse_runs::went_offline(state, &went_offline).await;
-        let capture = Arc::clone(&state.capture);
-        let mirror = Arc::clone(&state.mirror);
-        let tasks = Arc::clone(&state.tasks);
-        let ledger = state.capture_runs.ledger();
+        let capture = Arc::clone(&state.services.capture);
+        let mirror = Arc::clone(&state.services.mirror);
+        let tasks = Arc::clone(&state.services.tasks);
+        let ledger = state.jobs.capture_runs.ledger();
         tokio::spawn(async move {
             for serial in went_offline {
                 capture.detach_device(&serial).await;
@@ -194,9 +197,13 @@ mod tests {
 
     #[test]
     fn devices_lock_sentence_once() {
-        let owner_line = "self.last_devices.lock().expect(\"devices lock poisoned\")";
+        let owner_line =
+            "self.shared\n            .last_devices\n            .lock()\n            .expect(\"devices lock poisoned\")";
         let needle = "devices lock poisoned";
-        let files = [include_str!("state.rs"), include_str!("device_catalog.rs")];
+        let files = [
+            include_str!("state/mod.rs"),
+            include_str!("device_catalog.rs"),
+        ];
         assert_eq!(files[0].matches(owner_line).count(), 1);
         assert_eq!(files[1].matches(owner_line).count(), 0);
         for src in files {

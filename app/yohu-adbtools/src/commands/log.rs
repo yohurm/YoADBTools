@@ -40,19 +40,19 @@ pub async fn log_capture_start(
 
 #[tauri::command(rename = "log.capture.stop")]
 pub async fn log_capture_stop(state: State<'_, AppState>, serial: String) -> Result<(), IpcError> {
-    state.capture.stop(&serial).await;
+    state.services.capture.stop(&serial).await;
     Ok(())
 }
 
 #[tauri::command(rename = "log.capture.status")]
 pub fn log_capture_status(state: State<'_, AppState>, serial: String) -> CaptureStatus {
-    state.capture.status(&serial)
+    state.services.capture.status(&serial)
 }
 
 /// 诊断/对账入口（无 UI 调用方）：只清本机环与窗口索引，不发 `logcat -c`。
 #[tauri::command(rename = "log.clear")]
 pub fn log_clear(state: State<'_, AppState>, serial: String) -> Result<(), IpcError> {
-    state.capture.clear(&serial);
+    state.services.capture.clear(&serial);
     Ok(())
 }
 
@@ -60,6 +60,7 @@ pub fn log_clear(state: State<'_, AppState>, serial: String) -> Result<(), IpcEr
 pub async fn log_clear_device(state: State<'_, AppState>, serial: String) -> Result<(), IpcError> {
     state.require_online(&serial).map_err(ipc_session)?;
     state
+        .services
         .capture
         .clear_device_buffer(&serial)
         .await
@@ -79,7 +80,7 @@ pub async fn log_range(
     state: State<'_, AppState>,
     req: LogRangeRequest,
 ) -> Result<tauri::ipc::Response, IpcError> {
-    crate::log_reads::range(&state.capture, req)
+    crate::log_reads::range(&state.services.capture, req)
         .await
         .map(tauri::ipc::Response::new)
         .map_err(crate::ipc_map::ipc_log_read)
@@ -91,7 +92,7 @@ pub async fn log_query(
     state: State<'_, AppState>,
     req: LogQueryRequest,
 ) -> Result<LogQueryPage, IpcError> {
-    crate::log_reads::query(&state.capture, req)
+    crate::log_reads::query(&state.services.capture, req)
         .await
         .map_err(crate::ipc_map::ipc_log_read)
 }
@@ -114,6 +115,7 @@ pub async fn log_process_snapshot(
 ) -> Result<Vec<ProcessEntry>, IpcError> {
     state.require_online(&serial).map_err(ipc_session)?;
     state
+        .services
         .capture
         .process_snapshot(&serial)
         .await
@@ -127,8 +129,9 @@ pub async fn log_package_snapshot(
 ) -> Result<Vec<String>, IpcError> {
     state.require_online(&serial).map_err(ipc_session)?;
     state
+        .services
         .client
-        .list_packages(&serial, state.root_cancel.child_token())
+        .list_packages(&serial, state.shared.root_cancel.child_token())
         .await
         .map_err(|e| ipc_adb(&e))
 }

@@ -20,10 +20,10 @@ mod library_store;
 mod limits;
 mod log_reads;
 mod mirror_clipboard;
-mod paste_service;
 mod mirror_plan;
 mod mirror_present;
 mod mirror_sessions;
+mod paste_service;
 #[cfg(windows)]
 pub use mirror_present::MfDecoder;
 #[cfg(windows)]
@@ -259,33 +259,39 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!(ms = crate::window_boot::elapsed_ms(), "投屏宿主已创建");
 
             let state = AppState {
-                client: client.clone(),
-                tool,
-                capture,
-                status,
-                mirror,
-                present: std::sync::Arc::clone(&present),
-                browser: FileBrowser::new(client.clone()),
-                mutator: FileMutator::new(client.clone()),
-                transfers: TransferRunner::new(client.clone()),
-                settings,
-                paths: paths.clone(),
-                app_log: AppLog::new(crate::limits::APP_LOG_CAP),
-                tasks,
-                event_tx: event_tx.clone(),
-                root_cancel: root_cancel.clone(),
-                last_devices: std::sync::Mutex::new(Vec::new()),
-                group_runs: crate::group_runs::GroupRuns::new(),
-                library: std::sync::Mutex::new(yohu_domain::CommandLibrary::empty()),
-                capture_runs: crate::capture_runs::CaptureRuns::new(),
-                mirror_sessions: crate::mirror_sessions::MirrorSessions::new(),
-                transfer_runs: crate::transfer_runs::TransferRuns::new(),
-                update_runs: crate::update_runs::UpdateRuns::new(),
-                browse_runs: crate::browse_runs::BrowseRuns::new(),
-                paste_jobs: crate::paste_runs::PasteJobs::new(),
-                catalog_gate: tokio::sync::Mutex::new(None),
-                openh264_acquire: tokio::sync::Mutex::new(None),
-                clipboard_owner: std::sync::Mutex::new(None),
+                services: crate::state::AppServices {
+                    client: client.clone(),
+                    tool,
+                    capture,
+                    status,
+                    mirror,
+                    present: std::sync::Arc::clone(&present),
+                    browser: FileBrowser::new(client.clone()),
+                    mutator: FileMutator::new(client.clone()),
+                    transfers: TransferRunner::new(client.clone()),
+                    settings,
+                    paths: paths.clone(),
+                    app_log: AppLog::new(crate::limits::APP_LOG_CAP),
+                    tasks,
+                    library: std::sync::Mutex::new(yohu_domain::CommandLibrary::empty()),
+                },
+                jobs: crate::state::AppJobs {
+                    group_runs: crate::group_runs::GroupRuns::new(),
+                    capture_runs: crate::capture_runs::CaptureRuns::new(),
+                    mirror_sessions: crate::mirror_sessions::MirrorSessions::new(),
+                    transfer_runs: crate::transfer_runs::TransferRuns::new(),
+                    update_runs: crate::update_runs::UpdateRuns::new(),
+                    browse_runs: crate::browse_runs::BrowseRuns::new(),
+                    paste_jobs: crate::paste_runs::PasteJobs::new(),
+                    openh264_acquire: tokio::sync::Mutex::new(None),
+                },
+                shared: crate::state::AppShared {
+                    event_tx: event_tx.clone(),
+                    root_cancel: root_cancel.clone(),
+                    last_devices: std::sync::Mutex::new(Vec::new()),
+                    catalog_gate: tokio::sync::Mutex::new(None),
+                    clipboard_owner: std::sync::Mutex::new(None),
+                },
             };
             app.manage(state);
             crate::device_catalog::restore(&app.state::<AppState>());
@@ -314,7 +320,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             tauri::async_runtime::spawn(async move {
                 let state = warm_handle.state::<AppState>();
                 let t0 = std::time::Instant::now();
-                state.tool.warm_up().await;
+                state.services.tool.warm_up().await;
                 tracing::info!(
                     boot_ms = crate::window_boot::elapsed_ms(),
                     ms = t0.elapsed().as_millis(),
@@ -334,7 +340,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             // 6) 设备自动刷新：周期固定，开关读即时快照（立即生效）
             let refresh_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
-                let cancel = refresh_handle.state::<AppState>().root_cancel.clone();
+                let cancel = refresh_handle
+                    .state::<AppState>()
+                    .shared
+                    .root_cancel
+                    .clone();
                 let mut ticker =
                     tokio::time::interval(crate::device_catalog::AUTO_REFRESH_INTERVAL);
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -346,7 +356,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         _ = cancel.cancelled() => break,
                         _ = ticker.tick() => {
                             let state = refresh_handle.state::<AppState>();
-                            if !state.settings.snapshot().devices_auto_refresh {
+                            if !state.services.settings.snapshot().devices_auto_refresh {
                                 continue;
                             }
                             if let Err(e) = crate::device_catalog::refresh(&state).await {

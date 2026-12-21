@@ -95,7 +95,9 @@ async fn real_hevc_mf_keeps_emitting_nv12() {
     let mut last_config: Option<Vec<u8>> = None;
     let mut nv12 = 0u32;
     let mut fed = 0u32;
-    let deadline = Instant::now() + Duration::from_secs(12);
+    // 真机在同一套件里可能同时经历 ADB/日志启动，首个可解码 access unit
+    // 会晚于单独运行测试时到达。把等待预算放在数据链路上，不降低连续帧断言。
+    let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline && nv12 < 12 {
         let Some(frame) = tokio::time::timeout(Duration::from_millis(800), pipe.recv())
             .await

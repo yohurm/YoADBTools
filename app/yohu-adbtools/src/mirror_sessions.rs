@@ -33,14 +33,18 @@ impl Default for MirrorSessions {
 /// 槽位行叠呈现闩。没有会话的设备不出现。
 pub fn snapshot(state: &AppState) -> Vec<MirrorSessionSnapshot> {
     state
+        .services
         .mirror
         .session_rows()
         .into_iter()
         .map(|row| {
-            let (has_frame, painted_fps) = state.present.paint_for(&row.serial, row.generation);
-            let (paused, fullscreen) = state.present.replay_flags(&row.serial);
+            let (has_frame, painted_fps) = state
+                .services
+                .present
+                .paint_for(&row.serial, row.generation);
+            let (paused, fullscreen) = state.services.present.replay_flags(&row.serial);
             let (present_bind, hole_title, hole_body, present_action) =
-                state.present.hole_for(&row.serial);
+                state.services.present.hole_for(&row.serial);
             MirrorSessionSnapshot {
                 serial: row.serial,
                 generation: row.generation,
@@ -65,15 +69,25 @@ pub fn snapshot(state: &AppState) -> Vec<MirrorSessionSnapshot> {
 
 /// 迟到输入直接丢弃，呈现层还要核对舞台设备。
 pub fn input(state: &AppState, req: yohu_protocol::MirrorInputBatch) {
-    if state.mirror.can_control(&req.serial, req.generation) {
-        state.present.input(&req.serial, req.generation, req.events);
+    if state
+        .services
+        .mirror
+        .can_control(&req.serial, req.generation)
+    {
+        state
+            .services
+            .present
+            .input(&req.serial, req.generation, req.events);
     }
 }
 
 /// 调用方已鉴权。
 pub async fn start(state: &AppState, req: MirrorStartRequest) -> Result<MirrorStart, MirrorError> {
-    let plan =
-        crate::mirror_plan::plan_start(&state.settings.snapshot(), req, state.present.hevc_ok());
+    let plan = crate::mirror_plan::plan_start(
+        &state.services.settings.snapshot(),
+        req,
+        state.services.present.hevc_ok(),
+    );
     tracing::info!(
         serial = %plan.serial,
         control = plan.control,
@@ -86,9 +100,9 @@ pub async fn start(state: &AppState, req: MirrorStartRequest) -> Result<MirrorSt
     );
     let serial = plan.serial.clone();
     // 起流前先在途标记：只有它存在时，早到的 Stopped/Failed 才会落墓碑（与 `capture_runs` 同形）。
-    state.mirror_sessions.ledger.begin(&serial);
-    let result = state.mirror.start(plan).await.map_err(|e| {
-        state.mirror_sessions.ledger.abandon(&serial);
+    state.jobs.mirror_sessions.ledger.begin(&serial);
+    let result = state.services.mirror.start(plan).await.map_err(|e| {
+        state.jobs.mirror_sessions.ledger.abandon(&serial);
         tracing::error!(serial = %serial, error = %e, "mirror.start 失败");
         e
     })?;
@@ -99,41 +113,51 @@ pub async fn start(state: &AppState, req: MirrorStartRequest) -> Result<MirrorSt
         "mirror.start 返回"
     );
     if result.adopted {
-        state.mirror_sessions.ledger.abandon(&serial);
+        state.jobs.mirror_sessions.ledger.abandon(&serial);
     } else {
         state
+            .jobs
             .mirror_sessions
             .ledger
             .register_with(&serial, result.generation, || {
-                state.tasks.register(
+                state.services.tasks.register(
                     format!("投屏: {serial}"),
                     crate::tasks::device_detail(&serial),
                     None,
                 )
             });
     }
-    if let Some(pipe) = state.mirror.frame_pipe(&serial) {
-        state.present.attach(&serial, result.generation, pipe);
+    if let Some(pipe) = state.services.mirror.frame_pipe(&serial) {
+        state
+            .services
+            .present
+            .attach(&serial, result.generation, pipe);
     }
     Ok(result)
 }
 
 /// 收口该 `(serial, generation)` 的任务；迟到世代只写墓碑、不误杀新任务。
 pub fn finish(state: &AppState, serial: &str, generation: u64) {
-    if let Some(task_id) = state.mirror_sessions.ledger.close(serial, generation) {
-        state.tasks.finish(task_id);
+    if let Some(task_id) = state.jobs.mirror_sessions.ledger.close(serial, generation) {
+        state.services.tasks.finish(task_id);
     }
 }
 
 pub fn screenshot(state: &AppState, serial: &str, path: &str) -> Result<(), PresentError> {
-    state.present.screenshot(serial, path)?;
-    state.app_log.info(format!("投屏截图已保存: {path}"));
+    state.services.present.screenshot(serial, path)?;
+    state
+        .services
+        .app_log
+        .info(format!("投屏截图已保存: {path}"));
     Ok(())
 }
 
 /// 事件层只分发：投屏已出画交给呈现服务。
 pub fn on_painted(state: &AppState, serial: &str, generation: u64, painted_fps: u32) {
-    state.present.note_painted(serial, generation, painted_fps);
+    state
+        .services
+        .present
+        .note_painted(serial, generation, painted_fps);
 }
 
 /// 事件层只分发：投屏会话状态收口与洞内文案在投屏服务里合成。
@@ -157,12 +181,12 @@ pub fn on_state(
     );
     match session_state {
         MirrorSessionState::Stopped | MirrorSessionState::Failed => {
-            state.mirror_sessions.pastes.stop(serial, generation);
-            state.present.unbind(serial);
+            state.jobs.mirror_sessions.pastes.stop(serial, generation);
+            state.services.present.unbind(serial);
             finish(state, serial, generation);
         }
         MirrorSessionState::Live if yohu_mirror::content_size_usable(width, height) => {
-            state.present.adopt_content(serial, width, height);
+            state.services.present.adopt_content(serial, width, height);
         }
         _ => {}
     }

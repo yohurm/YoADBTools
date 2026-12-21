@@ -90,9 +90,11 @@ pub async fn spawn(
         files.snapshot = text_source(&files.snapshot, &req.serial).ok_or(ClipboardError::Empty)?;
         route = model::pick_route(&files.snapshot, &req.serial);
     }
-    let job = state
-        .paste_jobs
-        .begin(&state.tasks, &state.root_cancel, &req.dest_dir);
+    let job = state.jobs.paste_jobs.begin(
+        &state.services.tasks,
+        &state.shared.root_cancel,
+        &req.dest_dir,
+    );
     let ticket = ClipboardPasteTicket {
         job_id: job.job_id,
         route,
@@ -218,7 +220,7 @@ async fn device_side(
     let Some(source) = model::device_source(snapshot) else {
         return (0, Vec::new(), true);
     };
-    let conflict = state.settings.snapshot().files_paste_conflict;
+    let conflict = state.services.settings.snapshot().files_paste_conflict;
     let spec = CopySpec {
         serial: req.serial.clone(),
         sources: source
@@ -234,7 +236,12 @@ async fn device_side(
         },
         conflict,
     };
-    match state.mutator.copy_batch(&spec, cancel.clone()).await {
+    match state
+        .services
+        .mutator
+        .copy_batch(&spec, cancel.clone())
+        .await
+    {
         Ok(outcome) => {
             let skipped: Vec<PasteSkip> = outcome
                 .skipped
@@ -264,7 +271,7 @@ async fn relay(
         return (0, Vec::new(), true);
     };
     let result = relay::stage(
-        &state.paths.clipboard_dir(),
+        &state.services.paths.clipboard_dir(),
         job_id,
         source,
         cancel,
@@ -319,7 +326,7 @@ async fn push_batch(
     let mut done = 0u32;
     let mut skipped = Vec::new();
     let mut failed = false;
-    let conflict = state.settings.snapshot().files_paste_conflict;
+    let conflict = state.services.settings.snapshot().files_paste_conflict;
     for (local, name) in items {
         if cancel.is_cancelled() {
             break;
@@ -358,6 +365,7 @@ async fn push_one(
     cancel: &CancellationToken,
 ) -> Result<(), PushOne> {
     let target = state
+        .services
         .mutator
         .resolve_drop_target(&req.serial, &req.dest_dir, name, conflict, cancel.clone())
         .await;
@@ -397,7 +405,7 @@ fn leaf(path: &str) -> String {
 }
 
 pub fn cancel(state: &AppState, job_id: u32) {
-    state.paste_jobs.cancel(job_id);
+    state.jobs.paste_jobs.cancel(job_id);
 }
 
 #[cfg(test)]

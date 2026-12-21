@@ -74,6 +74,7 @@ pub fn files_cancel(state: State<'_, AppState>, id: u32) -> Result<(), IpcError>
 pub async fn files_delete(state: State<'_, AppState>, req: PathOpRequest) -> Result<(), IpcError> {
     state.require_online(&req.serial).map_err(ipc_session)?;
     state
+        .services
         .mutator
         .delete(&req.serial, &req.path, CancellationToken::new())
         .await
@@ -84,6 +85,7 @@ pub async fn files_delete(state: State<'_, AppState>, req: PathOpRequest) -> Res
 pub async fn files_mkdir(state: State<'_, AppState>, req: PathOpRequest) -> Result<(), IpcError> {
     state.require_online(&req.serial).map_err(ipc_session)?;
     state
+        .services
         .mutator
         .mkdir(&req.serial, &req.path, CancellationToken::new())
         .await
@@ -94,6 +96,7 @@ pub async fn files_mkdir(state: State<'_, AppState>, req: PathOpRequest) -> Resu
 pub async fn files_create(state: State<'_, AppState>, req: PathOpRequest) -> Result<(), IpcError> {
     state.require_online(&req.serial).map_err(ipc_session)?;
     state
+        .services
         .mutator
         .create_file(&req.serial, &req.path, CancellationToken::new())
         .await
@@ -104,6 +107,7 @@ pub async fn files_create(state: State<'_, AppState>, req: PathOpRequest) -> Res
 pub async fn files_rename(state: State<'_, AppState>, req: RenameRequest) -> Result<(), IpcError> {
     state.require_online(&req.serial).map_err(ipc_session)?;
     state
+        .services
         .mutator
         .rename(&req.serial, &req.path, &req.name, CancellationToken::new())
         .await

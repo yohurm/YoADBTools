@@ -45,8 +45,9 @@ impl BrowseRuns {
 
 /// 目录 `went_offline`：replace 取消在途 list，再 force detach 当时的槽（不是 release）。
 pub async fn went_offline(state: &AppState, serials: &[String]) {
-    let browser = state.browser.clone();
+    let browser = state.services.browser.clone();
     state
+        .jobs
         .browse_runs
         .close_current(serials, move |serial| {
             let browser = browser.clone();
@@ -64,22 +65,23 @@ pub async fn attach(
 ) -> Result<yohu_protocol::BrowseAttach, FileError> {
     tracing::info!(serial = %serial, "files.session.attach");
     state
+        .services
         .browser
-        .attach(serial, state.root_cancel.child_token())
+        .attach(serial, state.shared.root_cancel.child_token())
         .await
 }
 
 /// IPC `files.session.detach`：按 generation release。过期世代在 core 为空操作，且不取消在途 list。
 pub async fn release(state: &AppState, serial: &str, generation: u64) {
     tracing::info!(serial = %serial, generation, "files.session.detach");
-    if state.browser.release(serial, generation).await {
-        state.browse_runs.replace();
+    if state.services.browser.release(serial, generation).await {
+        state.jobs.browse_runs.replace();
     }
 }
 
 pub async fn reset_transport(state: &AppState) {
-    state.browse_runs.replace();
-    state.browser.drop_workers().await;
+    state.jobs.browse_runs.replace();
+    state.services.browser.drop_workers().await;
 }
 
 pub async fn list(
@@ -89,8 +91,12 @@ pub async fn list(
     generation: u64,
 ) -> Result<Vec<RemoteEntry>, FileError> {
     tracing::info!(serial = %serial, path = %path, generation, "files.list");
-    let cancel = state.browse_runs.replace();
-    state.browser.list(serial, path, generation, cancel).await
+    let cancel = state.jobs.browse_runs.replace();
+    state
+        .services
+        .browser
+        .list(serial, path, generation, cancel)
+        .await
 }
 
 #[cfg(test)]

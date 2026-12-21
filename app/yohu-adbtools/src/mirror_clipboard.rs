@@ -49,14 +49,14 @@ async fn apply_device_text(
         return None;
     }
     // 门控二：舞台激活。
-    if !state.present.is_active() {
+    if !state.services.present.is_active() {
         return None;
     }
     // 门控三：serial 与当前舞台一致。
-    if !state.present.is_stage_serial(serial) {
+    if !state.services.present.is_stage_serial(serial) {
         return None;
     }
-    if !state.mirror.can_control(serial, generation) {
+    if !state.services.mirror.can_control(serial, generation) {
         return None;
     }
     applied

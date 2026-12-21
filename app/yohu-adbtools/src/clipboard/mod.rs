@@ -90,12 +90,15 @@ pub(crate) async fn prepare(
         return Err(ClipboardError::Empty);
     }
     // SafetyRoot 复核（与拖出同一把）。UI 传来的 remote 一律当不可信。
-    let roots = state.browser.drag_roots(&to_tree_items(&req.items))?;
+    let roots = state
+        .services
+        .browser
+        .drag_roots(&to_tree_items(&req.items))?;
     if roots.is_empty() {
         return Err(ClipboardError::Empty);
     }
 
-    let root = state.paths.clipboard_dir();
+    let root = state.services.paths.clipboard_dir();
     std::fs::create_dir_all(&root).map_err(|_| FileError::Local(root.display().to_string()))?;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -168,12 +171,13 @@ async fn expand_tree(
         .map(|item| item.remote)
         .collect();
     let tree = state
+        .services
         .browser
         .list_tree(
             &payload.serial,
             &remotes,
             generation,
-            state.root_cancel.child_token(),
+            state.shared.root_cancel.child_token(),
         )
         .await?;
     let items = crate::vfiles::host_tree(tree);
@@ -491,12 +495,16 @@ pub(crate) fn commit_on_exit(state: &AppState) {
             win::commit_materialized(&owner)
         } else {
             state
+                .services
                 .app_log
                 .error("clipboard_exit_partial: 退出物化失败或超时，仅保留文本与私有格式");
             win::commit_text_only(&owner)
         };
         if result.is_err() {
-            state.app_log.error("clipboard_exit_partial: 退出提交失败");
+            state
+                .services
+                .app_log
+                .error("clipboard_exit_partial: 退出提交失败");
         }
     }
     #[cfg(target_os = "macos")]
