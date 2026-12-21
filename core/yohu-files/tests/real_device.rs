@@ -11,7 +11,9 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use yohu_adb::{AdbClient, ToolResolver};
-use yohu_files::{FileBrowser, FileError, FileMutator, TransferRunner, TransferSpec};
+use yohu_files::{
+    FileBrowser, FileError, FileMutator, PreviewService, TransferRunner, TransferSpec,
+};
 use yohu_protocol::{AppEvent, Direction, TransferState};
 
 fn real_adb() -> PathBuf {
@@ -140,6 +142,41 @@ async fn real_browse_and_transfer_roundtrip() {
     let pulled = std::fs::read_to_string(&pulled_path).expect("读回文件");
     assert_eq!(pulled, content, "pull 内容应与 push 一致");
     eprintln!("[真机] pull 内容一致");
+
+    // 3.5) 文件预览复用同一浏览世代和 pull 缓存链路。
+    let preview_cache = scratch(&format!("preview-{stamp}"));
+    let preview = PreviewService::new(browser.clone(), runner.clone(), preview_cache.clone());
+    let preview_file = preview
+        .inspect(
+            &serial,
+            &remote,
+            attached.generation,
+            CancellationToken::new(),
+        )
+        .await
+        .expect("预览 inspect 失败");
+    assert_eq!(preview_file.name, format!("yohu-real-test-{stamp}.txt"));
+    let preview_path = preview
+        .materialize(
+            &preview_file,
+            3,
+            CancellationToken::new(),
+            |_bytes, _total| {},
+        )
+        .await
+        .expect("预览缓存失败");
+    let (preview_text, truncated) = preview
+        .read_text(&preview_path)
+        .await
+        .expect("预览读取失败");
+    assert_eq!(preview_text, content);
+    assert!(!truncated);
+    preview
+        .clear(&preview_path)
+        .await
+        .expect("清理预览缓存失败");
+    let _ = std::fs::remove_dir_all(&preview_cache);
+    eprintln!("[真机] 文本预览完成");
 
     // 4) 新建目录 + 重命名 + 删除（core 侧 SafetyRoot）
     let mutator = FileMutator::new(client.clone());

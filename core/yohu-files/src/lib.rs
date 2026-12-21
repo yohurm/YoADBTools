@@ -7,6 +7,7 @@ mod browse;
 mod fault;
 mod guard;
 mod mutate;
+mod preview;
 mod transfer;
 mod tree;
 
@@ -17,5 +18,10 @@ pub use fault::{
     remote_failed_text, remote_not_found_text, FileError, PROGRESS_JOIN,
 };
 pub use mutate::{FileMutator, RENAME_ATTEMPT_LIMIT};
+pub use preview::{
+    cleanup_preview_cache, prune_preview_cache, PreviewError, PreviewFile, PreviewService,
+    PREVIEW_AUDIO_LIMIT, PREVIEW_CACHE_QUOTA, PREVIEW_CACHE_TTL, PREVIEW_IMAGE_LIMIT,
+    PREVIEW_TEXT_LIMIT, PREVIEW_VIDEO_LIMIT,
+};
 pub use transfer::{TransferRunner, TransferSpec};
 pub use tree::{TreeEntry, MAX_TREE_ENTRIES};
