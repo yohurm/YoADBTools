@@ -6,7 +6,7 @@ use std::time::Instant;
 use tokio::sync::mpsc as tokio_mpsc;
 use yohu_mirror::MirrorService;
 use yohu_motion::MotionSpec;
-use yohu_protocol::{AppEvent, MirrorLayout, MirrorPointerPhase};
+use yohu_protocol::{AppEvent, MirrorLayout};
 
 use super::super::backend::{bind_after_frame, publish_bind, PresentBind};
 use super::super::input::InputMachine;

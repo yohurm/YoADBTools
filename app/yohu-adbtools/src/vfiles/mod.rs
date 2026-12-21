@@ -170,10 +170,18 @@ mod tests {
             size: 1,
         };
         let mapped = host_tree(vec![entry("DCIM/Camera/x.png"), entry("DCIM/a<b.txt")]);
-        assert_eq!(mapped.len(), 1, "非法名被过滤");
+        #[cfg(windows)]
+        assert_eq!(mapped.len(), 1, "Windows 非法名被过滤");
+        #[cfg(not(windows))]
+        assert_eq!(mapped.len(), 2, "Unix 允许 Windows 专属非法字符");
         assert_eq!(
             mapped[0].relative,
             format!("DCIM{sep}Camera{sep}x.png", sep = names::RELATIVE_SEP)
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            mapped[1].relative,
+            format!("DCIM{sep}a<b.txt", sep = names::RELATIVE_SEP)
         );
     }
 }

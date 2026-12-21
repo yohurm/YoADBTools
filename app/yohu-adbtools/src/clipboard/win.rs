@@ -171,8 +171,8 @@ fn decode_json(bytes: &[u8]) -> Option<String> {
 
 fn decode_text(bytes: &[u8]) -> Option<String> {
     let mut units = Vec::new();
-    for pair in bytes.chunks_exact(2) {
-        let unit = u16::from_le_bytes([pair[0], pair[1]]);
+    for &pair in bytes.as_chunks::<2>().0 {
+        let unit = u16::from_le_bytes(pair);
         if unit == 0 {
             return Some(String::from_utf16_lossy(&units));
         }

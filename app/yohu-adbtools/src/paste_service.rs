@@ -177,7 +177,10 @@ mod tests {
             let result = deliver(plan(intent), |messages| {
                 assert_eq!(messages.len(), length);
                 assert!(matches!(&messages[0], Message::SetClipboard { text, paste: false } if text == "中文🙂"));
-                for (pair, (key, meta)) in messages[1..].chunks_exact(2).zip([(android_key::V, android_meta::CTRL), (android_key::ENTER, 0)]) {
+                let (pairs, tail) = messages[1..].as_chunks::<2>();
+                assert!(tail.is_empty());
+                let keys = [(android_key::V, android_meta::CTRL), (android_key::ENTER, 0)];
+                for (pair, (key, meta)) in pairs.iter().zip(keys) {
                     for (message, pressed) in pair.iter().zip([true, false]) {
                         assert!(matches!(message, Message::Key { keycode, down, repeat: 0, meta_state }
                             if *keycode == key && *down == pressed && *meta_state == meta));

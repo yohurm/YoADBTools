@@ -13,16 +13,8 @@ mod surface;
 mod vaapi;
 mod widget;
 
-use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
-
-use tokio::sync::mpsc as tokio_mpsc;
-use yohu_mirror::MirrorService;
-use yohu_protocol::AppEvent;
-
-use super::backend::{Caps, Cmd, InputChan, PresentBind};
+use super::backend::Caps;
+pub use surface::spawn_surface;
 
 pub const ID: &str = "vaapi";
 
@@ -38,24 +30,4 @@ pub fn probe() -> Caps {
         id: ID,
         hevc: false,
     }
-}
-
-pub fn spawn_surface(
-    serial: String,
-    owner: isize,
-    mirror: Arc<MirrorService>,
-    event_tx: tokio_mpsc::Sender<AppEvent>,
-    bind: Arc<Mutex<PresentBind>>,
-    openh264_on: Arc<AtomicBool>,
-    openh264_dir: PathBuf,
-) -> (Sender<Cmd>, InputChan) {
-    surface::spawn_surface(
-        serial,
-        owner,
-        mirror,
-        event_tx,
-        bind,
-        openh264_on,
-        openh264_dir,
-    )
 }
