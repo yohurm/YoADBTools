@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AppSettings, CaptureState, DeviceInfo, DeviceStatus, LogAppended, MirrorSessionState,
-    ProcessIndexSnapshot, TransferProgress, UpdateProgress,
+    PreviewProgress, ProcessIndexSnapshot, TransferProgress, UpdateProgress,
 };
 
 /// 文本剪贴板同步方向。
@@ -123,6 +123,7 @@ pub enum AppEvent {
         truncated: bool,
     },
     UpdateProgress(UpdateProgress),
+    PreviewProgress(PreviewProgress),
 }
 
 /// 事件名常量（emit / listen 共用，禁止散落字符串字面量）。
@@ -144,6 +145,7 @@ pub mod event_names {
     pub const MIRROR_PAINTED: &str = "mirror/painted";
     pub const MIRROR_CLIPBOARD: &str = "mirror/clipboard";
     pub const UPDATE_PROGRESS: &str = "update/progress";
+    pub const PREVIEW_PROGRESS: &str = "preview/progress";
 }
 
 impl AppEvent {
@@ -166,6 +168,7 @@ impl AppEvent {
             AppEvent::MirrorPainted { .. } => MIRROR_PAINTED,
             AppEvent::MirrorClipboard { .. } => MIRROR_CLIPBOARD,
             AppEvent::UpdateProgress(_) => UPDATE_PROGRESS,
+            AppEvent::PreviewProgress(_) => PREVIEW_PROGRESS,
         }
     }
 }
@@ -329,6 +332,24 @@ mod tests {
     }
 
     #[test]
+    fn preview_progress_event_keeps_outer_and_inner_tags_distinct() {
+        let event = AppEvent::PreviewProgress(crate::PreviewProgress {
+            id: 8,
+            serial: "s1".into(),
+            generation: 3,
+            state: crate::PreviewState::Running,
+            preview_kind: Some(crate::PreviewKind::Image),
+            bytes: 5,
+            total: Some(10),
+            fault: None,
+        });
+        let value = serde_json::to_value(&event).expect("serialize");
+        assert_eq!(value["kind"], "previewProgress");
+        assert_eq!(value["preview_kind"], "image");
+        assert_eq!(event.name(), event_names::PREVIEW_PROGRESS);
+    }
+
+    #[test]
     fn task_info_omits_none_run_id() {
         let task = TaskInfo {
             id: 1,
@@ -367,6 +388,7 @@ mod tests {
             event_names::MIRROR_PAINTED,
             event_names::MIRROR_CLIPBOARD,
             event_names::UPDATE_PROGRESS,
+            event_names::PREVIEW_PROGRESS,
         ] {
             assert!(
                 name.chars()
@@ -376,13 +398,13 @@ mod tests {
         }
     }
 
-    /// 事件名常量与共享 fixture 双端锁：15 项逐一相等，无缺失/多余。
+    /// 事件名常量与共享 fixture 双端锁：16 项逐一相等，无缺失/多余。
     #[test]
     fn event_names_match_fixture() {
         let raw = include_str!("../../../testdata/event_names.json");
         let fixture: std::collections::BTreeMap<String, String> =
             serde_json::from_str(raw).expect("fixture json");
-        let expected: [(&str, &str); 15] = [
+        let expected: [(&str, &str); 16] = [
             ("devicesChanged", event_names::DEVICES_CHANGED),
             ("deviceOffline", event_names::DEVICE_OFFLINE),
             ("deviceStatus", event_names::DEVICE_STATUS),
@@ -398,6 +420,7 @@ mod tests {
             ("mirrorPainted", event_names::MIRROR_PAINTED),
             ("mirrorClipboard", event_names::MIRROR_CLIPBOARD),
             ("updateProgress", event_names::UPDATE_PROGRESS),
+            ("previewProgress", event_names::PREVIEW_PROGRESS),
         ];
         assert_eq!(
             fixture.len(),
