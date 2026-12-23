@@ -382,7 +382,7 @@ export interface RemoteEntry {
 // ===== preview =====
 
 export type PreviewKind = "text" | "image" | "audio" | "video" | "unsupported";
-export type PreviewTextFormat = "plain" | "markdown" | "html" | "xml";
+export type PreviewTextFormat = "plain" | "code" | "markdown" | "html" | "xml";
 export type PreviewState = "queued" | "running" | "ready" | "unsupported" | "failed" | "cancelled";
 export type PreviewFault =
   | { kind: "not_attached" }
@@ -433,6 +433,20 @@ export interface PreviewDescriptor {
   truncated: boolean;
   /** 仅为应用预览缓存路径，先转换成 asset URL 再交给媒体元素。 */
   asset_path?: string;
+}
+
+/** 独立预览窗口的跨模块请求。文件模块只负责组装，窗口入口只消费这个 DTO。 */
+export interface PreviewWindowRequest {
+  serial: string;
+  generation: number;
+  path: string;
+  entry: {
+    name: string;
+    kind: EntryKind;
+    size: number;
+    permission: string;
+    mtime: string;
+  };
 }
 
 // ===== clipboard（ADR-v6-051）=====

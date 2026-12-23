@@ -1,7 +1,8 @@
 import { render } from "solid-js/web";
 
+import { previewWindowRequestFromLocation } from "@yohu/api";
 import { App, registerModule } from "@yohu/workbench";
-import { descriptor as files } from "@yohu/module-files";
+import { PreviewWindow, descriptor as files } from "@yohu/module-files";
 import { descriptor as logs } from "@yohu/module-logs";
 import { descriptor as mirror } from "@yohu/module-mirror";
 import { descriptor as terminal } from "@yohu/module-terminal";
@@ -13,4 +14,9 @@ registerModule(files);
 registerModule(logs);
 registerModule(mirror);
 
-render(() => <App />, document.getElementById("root")!);
+const previewRequest = previewWindowRequestFromLocation();
+
+render(
+  () => (previewRequest ? <PreviewWindow request={previewRequest} /> : <App />),
+  document.getElementById("root")!,
+);

@@ -35,6 +35,7 @@ export * from "./mirror-session";
 export * from "./transfer-state";
 export * from "./paste-state";
 export * from "./preview";
+export * from "./preview-window";
 export * from "./library-entry";
 export * from "./library-expand";
 export * from "./update-stage";
