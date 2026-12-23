@@ -248,6 +248,7 @@ where
 
 fn render_text(source: &str, format: Option<PreviewTextFormat>) -> String {
     match format {
+        Some(PreviewTextFormat::Code) => preserve_code_lines(source),
         Some(PreviewTextFormat::Markdown) => {
             yohu_textparsing::to_plain(source, yohu_textparsing::TextFormat::Markdown)
         }
@@ -259,6 +260,11 @@ fn render_text(source: &str, format: Option<PreviewTextFormat>) -> String {
             yohu_textparsing::to_plain(source, yohu_textparsing::TextFormat::Plain)
         }
     }
+}
+
+/// 代码预览保留换行、缩进和空行，只统一平台换行符。普通文本继续使用共享规整引擎。
+fn preserve_code_lines(source: &str) -> String {
+    source.replace("\r\n", "\n").replace('\r', "\n").trim_end_matches('\n').to_string()
 }
 
 fn error_is_cancelled(error: &PreviewError) -> bool {
@@ -318,6 +324,15 @@ mod tests {
         assert_eq!(
             render_text("# hello", Some(PreviewTextFormat::Markdown)),
             "hello"
+        );
+    }
+
+    #[test]
+    fn code_preview_preserves_multiple_lines_and_indentation() {
+        let source = "fn main() {\r\n    println!(\"one\");\r\n\r\n    println!(\"two\");\r\n}";
+        assert_eq!(
+            render_text(source, Some(PreviewTextFormat::Code)),
+            "fn main() {\n    println!(\"one\");\n\n    println!(\"two\");\n}"
         );
     }
 

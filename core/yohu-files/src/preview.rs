@@ -389,17 +389,22 @@ fn classify_name(name: &str) -> (PreviewKind, Option<String>, Option<PreviewText
         .unwrap_or_default()
         .to_ascii_lowercase();
     let text = match extension.as_str() {
-        "txt" | "log" | "ini" | "cfg" | "conf" | "csv" => {
+        "txt" | "log" | "csv" => {
             Some(("text/plain", PreviewTextFormat::Plain))
         }
         "md" | "markdown" => Some(("text/markdown", PreviewTextFormat::Markdown)),
         "html" | "htm" => Some(("text/html", PreviewTextFormat::Html)),
         "xml" => Some(("application/xml", PreviewTextFormat::Xml)),
-        "json" => Some(("application/json", PreviewTextFormat::Plain)),
-        "yaml" | "yml" => Some(("application/yaml", PreviewTextFormat::Plain)),
-        "properties" => Some(("text/plain", PreviewTextFormat::Plain)),
+        "json" => Some(("application/json", PreviewTextFormat::Code)),
+        "yaml" | "yml" => Some(("application/yaml", PreviewTextFormat::Code)),
+        "ini" | "cfg" | "conf" | "properties" => {
+            Some(("text/plain", PreviewTextFormat::Code))
+        }
         "rs" | "ts" | "tsx" | "js" | "jsx" | "css" | "scss" | "less" | "toml" | "sh" | "bat"
-        | "ps1" => Some(("text/plain", PreviewTextFormat::Plain)),
+        | "ps1" | "py" | "rb" | "go" | "java" | "kt" | "c" | "h" | "cpp" | "hpp" | "cs"
+        | "php" | "sql" | "swift" | "lua" | "pl" | "r" | "vb" | "mdx" => {
+            Some(("text/plain", PreviewTextFormat::Code))
+        }
         _ => None,
     };
     if let Some((mime, format)) = text {
@@ -514,6 +519,9 @@ mod tests {
         assert_eq!(mime.as_deref(), Some("text/markdown"));
         assert_eq!(format, Some(PreviewTextFormat::Markdown));
         assert_eq!(limit, PREVIEW_TEXT_LIMIT);
+
+        let (_, _, format, _) = classify_name("main.TS");
+        assert_eq!(format, Some(PreviewTextFormat::Code));
 
         let (kind, mime, _, _) = classify_name("clip.MP4");
         assert_eq!(kind, PreviewKind::Video);

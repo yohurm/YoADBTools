@@ -20,6 +20,7 @@ pub enum PreviewKind {
 #[serde(rename_all = "snake_case")]
 pub enum PreviewTextFormat {
     Plain,
+    Code,
     Markdown,
     Html,
     Xml,
