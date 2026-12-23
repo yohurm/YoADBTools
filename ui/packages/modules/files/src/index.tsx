@@ -7,8 +7,6 @@ import { ModuleId, ModuleTitle } from "@yohu/api";
 
 import { FileView } from "./FileView";
 
-export { PreviewWindow } from "./preview/PreviewWindow";
-
 export const descriptor = {
   id: ModuleId.Files,
   title: ModuleTitle.Files,

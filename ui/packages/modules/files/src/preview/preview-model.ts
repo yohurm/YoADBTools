@@ -1,10 +1,10 @@
-import { entryIsDir, entryIsFile, entryIsSymlink, type PreviewKind, type PreviewWindowRequest } from "@yohu/api";
+import { entryIsDir, entryIsFile, entryIsSymlink, type PreviewContext, type PreviewKind } from "@yohu/api";
 import { formatByteCount } from "@yohu/ui";
 
 /** 预览组件唯一输入。它不依赖文件列表 store，也不持有目录导航状态。 */
-export interface PreviewContext extends PreviewWindowRequest {}
+export type { PreviewContext };
 
-export type PreviewEntry = PreviewWindowRequest["entry"];
+export type PreviewEntry = PreviewContext["entry"];
 
 export function previewEntryOpensAsDir(kind: PreviewEntry["kind"]): boolean {
   return entryIsDir(kind) || entryIsSymlink(kind);

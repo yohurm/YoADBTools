@@ -7,7 +7,6 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@yohu/api": "workspace:*",
     "@yohu/workbench": "workspace:*",
     "@yohu/ui": "workspace:*",
     "@yohu/module-terminal": "workspace:*",

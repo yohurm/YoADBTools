@@ -2,9 +2,9 @@
  * 文件管理 View：挂载、传 ref、接线 store。拖放会话与对话框自持状态。
  */
 
-import { Show, createEffect, onCleanup, onMount, untrack } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup, onMount, untrack } from "solid-js";
 
-import { writeClipboard, clipboardFailureText, boundSerial, DEVICE_UNSELECTED, dialogFailureText, dialogOpenFile, dialogPickAccepted, dialogSaveFile, hostBaseName, ModuleTitle, openPreviewWindow, type DeviceSession, type DialogPick, type PreviewWindowRequest } from "@yohu/api";
+import { writeClipboard, clipboardFailureText, boundSerial, DEVICE_UNSELECTED, dialogFailureText, dialogOpenFile, dialogPickAccepted, dialogSaveFile, hostBaseName, ModuleTitle, type DeviceSession, type DialogPick, type PreviewContext } from "@yohu/api";
 import {
   YoBadge,
   YoButton,
@@ -27,6 +27,7 @@ import { CreateDialog, type CreateDialogApi } from "./CreateDialog";
 import { DeleteDialog, type DeleteDialogApi } from "./DeleteDialog";
 import { FileTable } from "./FileTable";
 import { PreviewPane } from "./PreviewPane";
+import { PreviewDialog } from "./preview/PreviewDialog";
 import { RenameDialog, type RenameDialogApi } from "./RenameDialog";
 import { TransferToasts } from "./TransferToasts";
 import { createDropSession } from "./drop-session";
@@ -68,10 +69,11 @@ export function FileView(props: DeviceSession) {
 
   const focusedSerial = (): string | null => boundSerial(props.selectedSerials);
   const layout = createFileLayoutStore();
+  const [previewDialogOpen, setPreviewDialogOpen] = createSignal(false);
   const singleListedFile = (): ReturnType<typeof listingStore.singleFile> => listingStore.singleFile();
   const singleListedEntry = (): ReturnType<typeof listingStore.singleEntry> => listingStore.singleEntry();
   const previewShown = (): boolean => layout.state.previewOpen;
-  const previewContext = (): PreviewWindowRequest | undefined => {
+  const previewContext = (): PreviewContext | undefined => {
     const entry = singleListedEntry();
     const serial = listingStore.serial();
     const generation = listingStore.generation();
@@ -80,12 +82,9 @@ export function FileView(props: DeviceSession) {
     if (path.ok === false) return undefined;
     return { serial, generation, path: path.path, entry };
   };
-  const openPreviewPopup = (): void => {
-    const context = previewContext();
-    if (!context) return;
-    void openPreviewWindow(context).catch((error) => {
-      showFailure(String(error));
-    });
+  const openPreviewDialog = (): void => {
+    if (!previewContext()) return;
+    setPreviewDialogOpen(true);
   };
   const showFailure = (failure: string | undefined): void => {
     if (failure) toaster.show(failure, "error");
@@ -373,7 +372,7 @@ export function FileView(props: DeviceSession) {
               context={previewContext}
               onDownload={startDownload}
               onClose={() => layout.togglePreview()}
-              onOpenWindow={openPreviewPopup}
+              onExpand={openPreviewDialog}
             />
           </div>
         }
@@ -382,6 +381,12 @@ export function FileView(props: DeviceSession) {
         <DeleteDialog api={(api) => { deleteDialog = api; }} />
         <CreateDialog api={(api) => { createDialog = api; }} />
         <RenameDialog api={(api) => { renameDialog = api; }} />
+        <PreviewDialog
+          open={previewDialogOpen}
+          context={previewContext}
+          onClose={() => setPreviewDialogOpen(false)}
+          onDownload={startDownload}
+        />
       </div>
       <TransferToasts toaster={toaster} />
       <YoToaster toaster={toaster} />

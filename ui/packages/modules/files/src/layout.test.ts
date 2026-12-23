@@ -205,10 +205,10 @@ describe("传输 toast 契约", () => {
   });
 });
 
-function loadPreviewPane(): string {
+function loadPreviewFile(name: string): string {
   const candidates = [
-    resolve(process.cwd(), "src/preview/PreviewPane.tsx"),
-    resolve(process.cwd(), "packages/modules/files/src/preview/PreviewPane.tsx"),
+    resolve(process.cwd(), `src/preview/${name}`),
+    resolve(process.cwd(), `packages/modules/files/src/preview/${name}`),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
@@ -218,7 +218,8 @@ function loadPreviewPane(): string {
   return "";
 }
 
-const previewPane = loadPreviewPane();
+const previewPane = `${loadPreviewFile("PreviewPane.tsx")}\n${loadPreviewFile("PreviewBody.tsx")}`;
+const previewDialog = loadPreviewFile("PreviewDialog.tsx");
 
 describe("预览图标尺寸", () => {
   it("只消费 Layout.IconPreview，不写死 48", () => {

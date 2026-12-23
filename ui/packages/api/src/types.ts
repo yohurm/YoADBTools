@@ -435,8 +435,8 @@ export interface PreviewDescriptor {
   asset_path?: string;
 }
 
-/** 独立预览窗口的跨模块请求。文件模块只负责组装，窗口入口只消费这个 DTO。 */
-export interface PreviewWindowRequest {
+/** 文件预览的跨模块上下文。文件页只负责组装，预览面板与弹窗只消费这个 DTO。 */
+export interface PreviewContext {
   serial: string;
   generation: number;
   path: string;

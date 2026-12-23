@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { previewAssetUrl } from "./preview";
-import { PREVIEW_WINDOW_QUERY, previewWindowRequestFromLocation, previewWindowUrl } from "./preview-window";
-import { EVENT_NAMES, type AppEvent, type PreviewDescriptor, type PreviewProgress } from "./types";
+import { EVENT_NAMES, type AppEvent, type PreviewContext, type PreviewDescriptor, type PreviewProgress } from "./types";
 
 describe("文件预览协议", () => {
   it("资源 URL 只走 asset protocol 转换", () => {
@@ -38,8 +37,8 @@ describe("文件预览协议", () => {
     expect(descriptor.text).toBeUndefined();
   });
 
-  it("独立窗口请求可以安全往返 URL", () => {
-    const request = {
+  it("预览上下文只携带跨模块 DTO 字段", () => {
+    const context: PreviewContext = {
       serial: "S1",
       generation: 3,
       path: "/sdcard/src/main.ts",
@@ -51,13 +50,7 @@ describe("文件预览协议", () => {
         mtime: "2026-12-21 10:00:00",
       },
     };
-    const url = previewWindowUrl(request, "http://localhost/index.html?old=1");
-    const parsed = previewWindowRequestFromLocation({ search: new URL(url, "http://localhost").search });
-    expect(new URL(url, "http://localhost").searchParams.has(PREVIEW_WINDOW_QUERY)).toBe(true);
-    expect(parsed).toEqual(request);
-  });
-
-  it("无效独立窗口请求回退到主工作台", () => {
-    expect(previewWindowRequestFromLocation({ search: "?yohuPreview=%7B%22serial%22%3A%22%22%7D" })).toBeUndefined();
+    expect(context.entry.name).toBe("main.ts");
+    expect(context.serial).toBe("S1");
   });
 });

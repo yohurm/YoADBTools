@@ -118,20 +118,18 @@
   padding: var(--yohu-space-md);
 }
 
-.yohu-files__preview-pane,
-.yohu-files__preview-window {
+.yohu-files__preview-pane {
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
 }
 
-.yohu-files__preview-window {
-  width: 100vw;
-  height: 100vh;
-  box-sizing: border-box;
-  padding: var(--yohu-space-md);
-  background: var(--yohu-canvas);
+.yohu-files__preview-dialog {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .yohu-files__preview-summary {
@@ -210,6 +208,7 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
+  max-height: 28rem;
   padding: var(--yohu-space-xs) 0;
   border: var(--yohu-stroke-hairline) solid var(--yohu-border);
   border-radius: var(--yohu-radius-sm);
@@ -221,12 +220,32 @@
   overflow: hidden;
 }
 
+.yohu-files__code-scroll {
+  min-width: 0;
+  min-height: var(--yohu-control-height);
+  max-height: 28rem;
+}
+
+.yohu-files__code-plane {
+  position: relative;
+  min-width: 100%;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.yohu-files__code-window {
+  position: absolute;
+  inset-inline-start: 0;
+}
+
 .yohu-files__code-line {
   display: grid;
   grid-template-columns: calc(var(--yohu-space-xl) + var(--yohu-space-sm)) minmax(0, 1fr);
   align-items: start;
-  min-width: 0;
+  min-width: 100%;
   padding: 0 var(--yohu-space-sm);
+  box-sizing: border-box;
+  white-space: pre;
 }
 
 .yohu-files__code-line-number {
@@ -234,20 +253,17 @@
   color: var(--yohu-fg-3);
   text-align: right;
   user-select: none;
+  white-space: pre;
 }
 
 .yohu-files__code-line-text {
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  min-width: max-content;
+  white-space: pre;
 }
 
-/* 分栏拖动阶段冻结换行，指针帧只改轨道宽度，松手后再做一次完整重排。 */
-.yohu-split-view[data-resizing] .yohu-files__code-line-text {
-  white-space: pre;
-  overflow: hidden;
-  text-overflow: clip;
+/* 分栏拖动阶段代码视图保持 no-wrap，指针帧只移动一个平面。 */
+.yohu-split-view[data-resizing] .yohu-files__code-plane {
+  will-change: transform;
 }
 
 .yohu-files__code-line-text .hljs-comment,
@@ -331,4 +347,3 @@
   color: var(--yohu-error);
   font-size: var(--yohu-font-caption);
 }
-

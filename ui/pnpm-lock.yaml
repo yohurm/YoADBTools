@@ -39,9 +39,6 @@ importers:
 
   apps/shell:
     dependencies:
-      '@yohu/api':
-        specifier: workspace:*
-        version: link:../../packages/api
       '@yohu/module-files':
         specifier: workspace:*
         version: link:../../packages/modules/files
