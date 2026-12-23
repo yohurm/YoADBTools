@@ -1,0 +1,45 @@
+.yohu-pane-resizer {
+  position: relative;
+  display: block;
+  flex: 0 0 var(--yohu-layout-hit-splitter);
+  inline-size: var(--yohu-layout-hit-splitter);
+  block-size: 100%;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 3;
+}
+
+.yohu-pane-resizer::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  inline-size: var(--yohu-stroke-accent);
+  transform: translateX(-50%);
+  background: var(--yohu-border);
+  opacity: 0.7;
+  transition: background-color var(--yohu-motion-effects-fast), opacity var(--yohu-motion-effects-fast), inline-size var(--yohu-motion-effects-fast);
+  pointer-events: none;
+}
+
+.yohu-pane-resizer:hover::before,
+.yohu-pane-resizer:focus-visible::before,
+.yohu-pane-resizer[data-active]::before {
+  inline-size: var(--yohu-stroke-accent);
+  background: var(--yohu-accent);
+  opacity: 1;
+}
+
+.yohu-pane-resizer[data-active]::before {
+  box-shadow: var(--yohu-shadow-xs);
+}
+
+html[data-yohu-pane-resizing],
+html[data-yohu-pane-resizing] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
