@@ -24,57 +24,18 @@
   cursor: default;
 }
 
-/* ===== 主体：圆角分区（清单 | 预览） ===== */
-
-/* 舞台只排行向占位。列宽插值归 YoCollapse inline 轴，页栅不自持过渡。 */
-.yohu-files__stage {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 0 0;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-}
-
-.yohu-files__stage[data-preview-open="true"] {
-  grid-template-columns: minmax(0, 1fr) var(--yohu-layout-hit-splitter) var(--yohu-files-preview-width);
-}
-
-.yohu-files__preview-slot {
-  display: flex;
-  grid-column: 3;
-  grid-row: 1;
-  width: 100%;
-  min-width: 0;
-  overflow: hidden;
-}
-
-/* 预览栏宽度由拖动分隔线控制，YoCollapse 负责开闭时的 inline 裁切。 */
+/* 主体由 YoSplitView 负责三轨几何，模块只负责窗格内容。 */
 .yohu-files__preview-dock {
   display: flex;
   flex-direction: column;
-  flex: 0 0 var(--yohu-files-preview-width);
-  width: var(--yohu-files-preview-width);
-  max-width: 100%;
+  width: 100%;
   height: 100%;
   min-width: 0;
   min-height: 0;
   box-sizing: border-box;
   padding-left: var(--yohu-layout-page-gap);
 }
-
-.yohu-files__preview-resizer {
-  position: relative;
-  grid-column: 2;
-  grid-row: 1;
-  width: var(--yohu-layout-hit-splitter);
-  min-width: var(--yohu-layout-hit-splitter);
-  min-height: 0;
-  align-self: stretch;
-}
-
 .yohu-files__explorer {
-  grid-column: 1;
-  grid-row: 1;
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -235,26 +196,17 @@
   margin-top: var(--yohu-space-xs);
 }
 
-.yohu-files__preview-text {
+.yohu-files__code-preview {
   width: 100%;
-  box-sizing: border-box;
-  margin: var(--yohu-space-xs) 0 0;
-  padding: var(--yohu-space-sm);
-  border: var(--yohu-stroke-hairline) solid var(--yohu-border);
-  border-radius: var(--yohu-radius-sm);
-  background: var(--yohu-surface-2);
-  color: var(--yohu-fg);
-  font-family: var(--yohu-font-mono);
-  font-size: var(--yohu-font-caption);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  margin-top: var(--yohu-space-xs);
 }
 
-.yohu-files__preview-code {
-  width: 100%;
+.yohu-files__code-surface {
   box-sizing: border-box;
-  margin: var(--yohu-space-xs) 0 0;
-  padding: var(--yohu-space-sm);
+  width: 100%;
+  min-width: 0;
+  padding: var(--yohu-space-xs) 0;
   border: var(--yohu-stroke-hairline) solid var(--yohu-border);
   border-radius: var(--yohu-radius-sm);
   background: var(--yohu-surface-2);
@@ -262,33 +214,53 @@
   font-family: var(--yohu-font-mono);
   font-size: var(--yohu-font-caption);
   line-height: var(--yohu-font-leading-data);
-  white-space: pre;
-  overflow-x: auto;
-  overflow-wrap: normal;
+  overflow: hidden;
 }
 
-.yohu-files__preview-code .hljs-comment,
-.yohu-files__preview-code .hljs-quote {
+.yohu-files__code-line {
+  display: grid;
+  grid-template-columns: calc(var(--yohu-space-xl) + var(--yohu-space-sm)) minmax(0, 1fr);
+  align-items: start;
+  min-width: 0;
+  padding: 0 var(--yohu-space-sm);
+}
+
+.yohu-files__code-line-number {
+  padding-inline-end: var(--yohu-space-sm);
+  color: var(--yohu-fg-3);
+  text-align: right;
+  user-select: none;
+}
+
+.yohu-files__code-line-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.yohu-files__code-line-text .hljs-comment,
+.yohu-files__code-line-text .hljs-quote {
   color: var(--yohu-fg-3);
 }
 
-.yohu-files__preview-code .hljs-keyword,
-.yohu-files__preview-code .hljs-selector-tag,
-.yohu-files__preview-code .hljs-literal,
-.yohu-files__preview-code .hljs-section {
+.yohu-files__code-line-text .hljs-keyword,
+.yohu-files__code-line-text .hljs-selector-tag,
+.yohu-files__code-line-text .hljs-literal,
+.yohu-files__code-line-text .hljs-section {
   color: var(--yohu-accent);
 }
 
-.yohu-files__preview-code .hljs-string,
-.yohu-files__preview-code .hljs-title,
-.yohu-files__preview-code .hljs-name,
-.yohu-files__preview-code .hljs-attr {
+.yohu-files__code-line-text .hljs-string,
+.yohu-files__code-line-text .hljs-title,
+.yohu-files__code-line-text .hljs-name,
+.yohu-files__code-line-text .hljs-attr {
   color: var(--yohu-success);
 }
 
-.yohu-files__preview-code .hljs-number,
-.yohu-files__preview-code .hljs-symbol,
-.yohu-files__preview-code .hljs-bullet {
+.yohu-files__code-line-text .hljs-number,
+.yohu-files__code-line-text .hljs-symbol,
+.yohu-files__code-line-text .hljs-bullet {
   color: var(--yohu-error);
 }
 

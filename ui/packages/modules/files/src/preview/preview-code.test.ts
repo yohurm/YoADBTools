@@ -25,6 +25,6 @@ describe("代码预览语言和高亮", () => {
 
   it("渲染结果保留源码换行而不是压成一行", () => {
     const { container } = render(() => CodePreview({ name: "main.ts", source: "const one = 1;\n\nconst two = 2;" }));
-    expect(container.querySelector("pre")?.textContent).toBe("const one = 1;\n\nconst two = 2;");
+    expect([...container.querySelectorAll(".yohu-files__code-line-text")].map((line) => line.textContent).join("\n")).toBe("const one = 1;\n \nconst two = 2;");
   });
 });
