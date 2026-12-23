@@ -341,7 +341,9 @@ export function FileView(props: DeviceSession) {
         minSize={FILE_PREVIEW_MIN_WIDTH}
         maxSize={FILE_PREVIEW_MAX_WIDTH}
         label="调节预览栏宽度"
-        onSizeChange={(width) => layout.setPreviewWidth(width)}
+        onSizeChange={(width, phase) => {
+          if (phase === "end") layout.setPreviewWidth(width);
+        }}
         main={
           <div class="yohu-files__explorer" data-drop="files">
             <YoPanel
