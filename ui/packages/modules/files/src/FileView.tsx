@@ -9,12 +9,11 @@ import {
   YoBadge,
   YoButton,
   YoChrome,
-  YoCollapse,
-  YoPaneResizer,
   YoEmptyState,
   YoIconButton,
   YoPage,
   YoPanel,
+  YoSplitView,
   YoToaster,
   attachPanelKeys,
   closeContextMenu,
@@ -48,11 +47,12 @@ import {
 } from "./keys";
 import { filesListMenu } from "./menu";
 import { previewToggleLabel } from "./preview-label";
-import { PREVIEW_MAX_WIDTH, PREVIEW_MIN_WIDTH, childPath } from "./model";
+import { childPath } from "./model";
 import { AddressSlot } from "./AddressSlot";
 import { listingStore } from "./listing";
 import { transferStore } from "./transfers";
 import { clipboardStore, copyNoteTone } from "./clipboard";
+import { FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, createFileLayoutStore } from "./file-layout";
 import "./files.css";
 
 export function FileView(props: DeviceSession) {
@@ -67,9 +67,10 @@ export function FileView(props: DeviceSession) {
   let renameDialog: RenameDialogApi | undefined;
 
   const focusedSerial = (): string | null => boundSerial(props.selectedSerials);
+  const layout = createFileLayoutStore();
   const singleListedFile = (): ReturnType<typeof listingStore.singleFile> => listingStore.singleFile();
   const singleListedEntry = (): ReturnType<typeof listingStore.singleEntry> => listingStore.singleEntry();
-  const previewShown = (): boolean => listingStore.ui.previewOpen;
+  const previewShown = (): boolean => layout.state.previewOpen;
   const previewContext = (): PreviewWindowRequest | undefined => {
     const entry = singleListedEntry();
     const serial = listingStore.serial();
@@ -325,7 +326,7 @@ export function FileView(props: DeviceSession) {
               <YoButton
                 buttonStyle="normal" tone="neutral"
                 aria-expanded={previewShown()}
-                onClick={() => listingStore.togglePreview()}
+                onClick={() => layout.togglePreview()}
               >
                 {previewToggleLabel(previewShown())}
               </YoButton>
@@ -334,57 +335,47 @@ export function FileView(props: DeviceSession) {
         ]}
       />
 
-      <div
-        class="yohu-files__stage"
-        data-preview-open={previewShown() ? "true" : "false"}
-        style={{ "--yohu-files-preview-width": `${listingStore.ui.previewWidth}px` }}
-      >
-        <div class="yohu-files__explorer" data-drop="files">
-          <YoPanel
-            variant="pane"
-            overflow="hidden"
-            role="ops"
-            edge={panelHotEdge(dropHot())}
-            header={<AddressSlot api={(slot) => { addressSlot = slot; }} />}
-          >
-            <Show
-              when={focusedSerial()}
-              fallback={<YoEmptyState fill icon="folder" title={DEVICE_UNSELECTED} description="请在左侧设备栏选择在线设备" />}
+      <YoSplitView
+        open={previewShown()}
+        size={layout.state.previewWidth}
+        minSize={FILE_PREVIEW_MIN_WIDTH}
+        maxSize={FILE_PREVIEW_MAX_WIDTH}
+        label="调节预览栏宽度"
+        onSizeChange={(width) => layout.setPreviewWidth(width)}
+        main={
+          <div class="yohu-files__explorer" data-drop="files">
+            <YoPanel
+              variant="pane"
+              overflow="hidden"
+              role="ops"
+              edge={panelHotEdge(dropHot())}
+              header={<AddressSlot api={(slot) => { addressSlot = slot; }} />}
             >
-              <FileTable
-                dropDirName={dropDirName()}
-                listRef={(el) => { listEl = el; }}
-                onOffset={(block) => { listOffset = block; }}
-                onContextMenu={openListMenu}
-              />
-            </Show>
-          </YoPanel>
-        </div>
-        <Show when={previewShown()}>
-          <div class="yohu-files__preview-resizer">
-            <YoPaneResizer
-              value={listingStore.ui.previewWidth}
-              minWidth={PREVIEW_MIN_WIDTH}
-              maxWidth={PREVIEW_MAX_WIDTH}
-              label="调节预览栏宽度"
-              side="end"
-              onWidthChange={(width) => listingStore.setPreviewWidth(width)}
+              <Show
+                when={focusedSerial()}
+                fallback={<YoEmptyState fill icon="folder" title={DEVICE_UNSELECTED} description="请在左侧设备栏选择在线设备" />}
+              >
+                <FileTable
+                  dropDirName={dropDirName()}
+                  listRef={(el) => { listEl = el; }}
+                  onOffset={(block) => { listOffset = block; }}
+                  onContextMenu={openListMenu}
+                />
+              </Show>
+            </YoPanel>
+          </div>
+        }
+        aside={
+          <div class="yohu-files__preview-dock" data-drop="ignore">
+            <PreviewPane
+              context={previewContext}
+              onDownload={startDownload}
+              onClose={() => layout.togglePreview()}
+              onOpenWindow={openPreviewPopup}
             />
           </div>
-        </Show>
-        <div class="yohu-files__preview-slot" data-drop="ignore">
-          <YoCollapse open={previewShown()} axis="inline" recipe="panel" flex="hug">
-            <div class="yohu-files__preview-dock">
-              <PreviewPane
-                context={previewContext}
-                onDownload={startDownload}
-                onClose={() => listingStore.togglePreview()}
-                onOpenWindow={openPreviewPopup}
-              />
-            </div>
-          </YoCollapse>
-        </div>
-      </div>
+        }
+      />
       <div data-drop="ignore">
         <DeleteDialog api={(api) => { deleteDialog = api; }} />
         <CreateDialog api={(api) => { createDialog = api; }} />

@@ -306,10 +306,10 @@ function loadDropSession(): string {
 const dropSessionSrc = loadDropSession();
 
 describe("预览栏折叠", () => {
-  it("走 YoCollapse inline 轴，模块不自持过渡", () => {
-    expect(fileView).toContain("YoCollapse");
-    expect(fileView).toContain('axis="inline"');
-    expect(fileView).toContain('flex="hug"');
+  it("由 YoSplitView 统一管理预览主次窗格", () => {
+    expect(fileView).toContain("YoSplitView");
+    expect(fileView).toContain("createFileLayoutStore");
+    expect(fileView).not.toContain("YoCollapse");
     expect(fileView).not.toContain("yohu-recipe-preview");
     expect(fileView).not.toContain("yohu-recipe-rail");
     expect(fileView).not.toContain("preview-collapsed");
@@ -317,16 +317,16 @@ describe("预览栏折叠", () => {
     expect(fileView).not.toContain("closedAttr");
     // 时长曲线归 L1/L3：files.css 一条 transition 都不写。
     expect(filesCss).not.toContain("transition");
-    expect(filesCss).toMatch(/\.yohu-files__stage[^}]*grid-template-columns/);
+    expect(filesCss).not.toContain("yohu-files__stage");
   });
 
   it("拖动分隔线调整预览栏宽度", () => {
-    expect(fileView).toContain("YoPaneResizer");
+    expect(fileView).toContain("YoSplitView");
     expect(fileView).toContain('label="调节预览栏宽度"');
     expect(fileView).toContain("setPreviewWidth");
     expect(fileView).toContain("previewWidth");
-    expect(filesCss).toContain(".yohu-files__preview-resizer");
-    expect(filesCss).toContain("grid-template-columns: minmax(0, 1fr) var(--yohu-layout-hit-splitter) var(--yohu-files-preview-width)");
+    expect(filesCss).not.toContain(".yohu-files__preview-resizer");
+    expect(fileView).toContain("FILE_PREVIEW_MAX_WIDTH");
     expect(fileView).toContain("yohu-files__preview-dock");
     expect(filesCss).toMatch(
       /\.yohu-files__preview-dock\s*\{[^}]*width:\s*100%/,

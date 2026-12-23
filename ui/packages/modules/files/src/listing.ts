@@ -41,8 +41,6 @@ import {
   type ListingEntry,
   type SortDir,
   type SortKey,
-  PREVIEW_DEFAULT_WIDTH,
-  clampPreviewWidth,
 } from "./model";
 import { listingCacheKey } from "./listing-paint";
 import { resolveRemotePath } from "./path-resolve";
@@ -101,8 +99,6 @@ export function createListingStore() {
     pivot: null as string | null,
   });
   const [ui, setUi] = createStore({
-    previewOpen: false,
-    previewWidth: PREVIEW_DEFAULT_WIDTH,
     colWidths: defaultFileColWidths(),
   });
 
@@ -602,14 +598,6 @@ export function createListingStore() {
     setUi("colWidths", applyColWidth(ui.colWidths, spec, width));
   }
 
-  function togglePreview(): void {
-    setUi("previewOpen", (v) => !v);
-  }
-
-  function setPreviewWidth(width: number): void {
-    setUi("previewWidth", clampPreviewWidth(width));
-  }
-
   let selectedCache: { names: string[]; set: Set<string> } | null = null;
   const selectedSet = (): Set<string> => {
     const names = selection.names;
@@ -655,8 +643,6 @@ export function createListingStore() {
     selectAll,
     clearSelection,
     setColWidth,
-    togglePreview,
-    setPreviewWidth,
     selectedSet,
     selectedEntries,
     singleEntry,

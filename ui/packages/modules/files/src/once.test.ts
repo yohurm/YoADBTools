@@ -277,7 +277,7 @@ describe("唯一选中文件", () => {
 
 describe("预览是否开着", () => {
   it("preview_shown_once", () => {
-    expectOnce("listingStore.ui." + "previewOpen", "previewShown");
+    expectOnce("layout.state." + "previewOpen", "previewShown");
   });
 });
 

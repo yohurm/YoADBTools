@@ -11,11 +11,7 @@ import { ENTRY_NAME_EMPTY, ENTRY_NAME_SEPARATOR, entryIsDir, entryIsFile, entryI
 
 import {
   FILE_COLUMNS,
-  PREVIEW_DEFAULT_WIDTH,
-  PREVIEW_MAX_WIDTH,
-  PREVIEW_MIN_WIDTH,
   childPath,
-  clampPreviewWidth,
   defaultFileColWidths,
   fileColTemplate,
   fileColumnHeader,
@@ -26,6 +22,7 @@ import {
   sortEntries,
   type ListingEntry,
 } from "./model";
+import { FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, clampFilePreviewWidth } from "./file-layout";
 
 describe("model 零 IPC", () => {
   it("不认错码、不转导出 errorText", () => {
@@ -188,11 +185,11 @@ describe("fileColTemplate", () => {
 
 describe("预览栏宽度", () => {
   it("限制在可操作范围并保持默认宽度", () => {
-    expect(PREVIEW_DEFAULT_WIDTH).toBe(240);
-    expect(clampPreviewWidth(Number.NaN)).toBe(PREVIEW_DEFAULT_WIDTH);
-    expect(clampPreviewWidth(PREVIEW_MIN_WIDTH - 1)).toBe(PREVIEW_MIN_WIDTH);
-    expect(clampPreviewWidth(PREVIEW_MAX_WIDTH + 1)).toBe(PREVIEW_MAX_WIDTH);
-    expect(clampPreviewWidth(321.6)).toBe(322);
+    expect(FILE_PREVIEW_DEFAULT_WIDTH).toBe(300);
+    expect(clampFilePreviewWidth(Number.NaN)).toBe(FILE_PREVIEW_DEFAULT_WIDTH);
+    expect(clampFilePreviewWidth(FILE_PREVIEW_MIN_WIDTH - 1)).toBe(FILE_PREVIEW_MIN_WIDTH);
+    expect(clampFilePreviewWidth(FILE_PREVIEW_MAX_WIDTH + 1)).toBe(FILE_PREVIEW_MAX_WIDTH);
+    expect(clampFilePreviewWidth(321.6)).toBe(322);
   });
 });
 

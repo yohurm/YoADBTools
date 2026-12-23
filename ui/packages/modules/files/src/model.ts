@@ -26,16 +26,6 @@ export interface ListingEntry {
   mtime: string;
 }
 
-/** 预览栏宽度边界，桌面端保留列表和媒体控件的可用空间。 */
-export const PREVIEW_DEFAULT_WIDTH = 240;
-export const PREVIEW_MIN_WIDTH = 180;
-export const PREVIEW_MAX_WIDTH = 520;
-
-export function clampPreviewWidth(width: number): number {
-  if (!Number.isFinite(width)) return PREVIEW_DEFAULT_WIDTH;
-  return Math.min(PREVIEW_MAX_WIDTH, Math.max(PREVIEW_MIN_WIDTH, Math.round(width)));
-}
-
 export type ChildPathResult = { ok: true; path: string } | { ok: false; reason: string };
 
 /** 非法名带回领域句，不抛 Error。只有通过校验才拼接。 */
