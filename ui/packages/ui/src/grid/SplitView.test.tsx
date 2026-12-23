@@ -29,7 +29,32 @@ describe("YoSplitView", () => {
     firePointer(divider, "pointerdown", 800);
     firePointer(divider, "pointermove", 700);
     firePointer(divider, "pointerup", 700);
-    expect(onSizeChange).toHaveBeenCalledWith(400, "move");
+    expect(onSizeChange).not.toHaveBeenCalledWith(400, "move");
     expect(onSizeChange).toHaveBeenLastCalledWith(400, "end");
+  });
+
+  it("pointer resize batches the local track and commits only the end phase", async () => {
+    const changes: Array<{ size: number; phase: string }> = [];
+    const { container } = render(() => (
+      <YoSplitView
+        open
+        size={300}
+        minSize={240}
+        maxSize={560}
+        label="预览"
+        onSizeChange={(size, phase) => changes.push({ size, phase })}
+        main={<div>main</div>}
+        aside={<div>aside</div>}
+      />
+    ));
+    const divider = container.querySelector('[role="separator"]') as HTMLElement;
+    firePointer(divider, "pointerdown", 800);
+    firePointer(divider, "pointermove", 720);
+    await vi.waitFor(() => {
+      expect(container.querySelector<HTMLElement>(".yohu-split-view")?.style.getPropertyValue("grid-template-columns")).toContain("380px");
+    });
+    expect(changes.at(-1)).toEqual({ size: 300, phase: "start" });
+    firePointer(divider, "pointerup", 720);
+    expect(changes.at(-1)).toEqual({ size: 380, phase: "end" });
   });
 });
