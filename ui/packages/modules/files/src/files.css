@@ -28,40 +28,53 @@
 
 /* 舞台只排行向占位。列宽插值归 YoCollapse inline 轴，页栅不自持过渡。 */
 .yohu-files__stage {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 0 0;
   flex: 1;
   min-height: 0;
   min-width: 0;
 }
 
+.yohu-files__stage[data-preview-open="true"] {
+  grid-template-columns: minmax(0, 1fr) var(--yohu-layout-hit-splitter) var(--yohu-files-preview-width);
+}
+
 .yohu-files__preview-slot {
   display: flex;
-  flex: 0 0 auto;
+  grid-column: 3;
+  grid-row: 1;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* 预览栏宽度由拖动分隔线控制，YoCollapse 负责开闭时的 inline 裁切。 */
 .yohu-files__preview-dock {
   display: flex;
   flex-direction: column;
-  flex: 0 0 auto;
+  flex: 0 0 var(--yohu-files-preview-width);
+  width: var(--yohu-files-preview-width);
+  max-width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   box-sizing: border-box;
-  width: var(--yohu-layout-preview);
   padding-left: var(--yohu-layout-page-gap);
 }
 
 .yohu-files__preview-resizer {
   position: relative;
-  flex: 0 0 var(--yohu-layout-hit-splitter);
+  grid-column: 2;
+  grid-row: 1;
   width: var(--yohu-layout-hit-splitter);
   min-width: var(--yohu-layout-hit-splitter);
+  min-height: 0;
   align-self: stretch;
 }
 
-.yohu-files__preview-resizer .yohu-col-resizer {
-  inset-inline-end: 0;
-}
-
 .yohu-files__explorer {
+  grid-column: 1;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -135,21 +148,62 @@
 .yohu-files__preview-body {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   gap: var(--yohu-space-sm);
   padding: var(--yohu-space-md);
 }
 
+.yohu-files__preview-pane,
+.yohu-files__preview-window {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.yohu-files__preview-window {
+  width: 100vw;
+  height: 100vh;
+  box-sizing: border-box;
+  padding: var(--yohu-space-md);
+  background: var(--yohu-canvas);
+}
+
+.yohu-files__preview-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-md);
+  min-width: 0;
+  padding: var(--yohu-space-sm) var(--yohu-space-md);
+  background: var(--yohu-surface-2);
+  border-radius: var(--yohu-radius-sm);
+}
+
+.yohu-files__preview-summary-copy {
+  min-width: 0;
+}
+
 .yohu-files__preview-name {
   font-weight: var(--yohu-font-weight-semibold);
-  text-align: center;
   word-break: break-all;
+}
+
+.yohu-files__preview-summary-type {
+  margin-top: var(--yohu-space-2xs);
+  color: var(--yohu-fg-2);
+  font-size: var(--yohu-font-caption);
 }
 
 .yohu-files__preview-content {
   width: 100%;
   min-width: 0;
   margin-top: var(--yohu-space-sm);
+}
+
+.yohu-files__preview-rendered {
+  display: flex;
+  flex-direction: column;
+  gap: var(--yohu-space-sm);
 }
 
 .yohu-files__preview-status,
@@ -163,6 +217,17 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--yohu-space-xs);
+}
+
+.yohu-files__preview-fallback,
+.yohu-files__preview-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--yohu-space-sm);
+  padding: var(--yohu-space-md);
+  background: var(--yohu-surface-2);
+  border-radius: var(--yohu-radius-sm);
 }
 
 .yohu-files__preview-progress {

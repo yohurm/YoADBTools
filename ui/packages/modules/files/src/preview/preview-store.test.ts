@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PreviewDescriptor, PreviewProgress, PreviewTicket } from "@yohu/api";
-import type { ListingEntry } from "../model";
+import type { PreviewEntry } from "./preview-model";
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
@@ -26,9 +26,9 @@ vi.mock("@yohu/api", async (importOriginal) => {
   };
 });
 
-import { previewStore } from "./preview-store";
+import { createPreviewStore } from "./preview-store";
 
-const FILE: ListingEntry = {
+const FILE: PreviewEntry = {
   name: "readme.txt",
   kind: "file",
   size: 4,
@@ -61,9 +61,10 @@ function progress(overrides: Partial<PreviewProgress> = {}): PreviewProgress {
   };
 }
 
+let previewStore: ReturnType<typeof createPreviewStore>;
+
 beforeEach(() => {
-  previewStore.dispose();
-  previewStore.reset();
+  previewStore = createPreviewStore();
   mocks.open.mockReset();
   mocks.get.mockReset();
   mocks.cancel.mockReset();

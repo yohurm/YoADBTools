@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { render } from "@solidjs/testing-library";
 
 import { CODE_HIGHLIGHT_LIMIT, codeLanguageForName, highlightCode } from "./preview-code";
+import { CodePreview } from "./CodePreview";
 
 describe("代码预览语言和高亮", () => {
   it("按源码扩展名选择常见语言", () => {
@@ -19,5 +21,10 @@ describe("代码预览语言和高亮", () => {
 
   it("大文件回退纯文本", () => {
     expect(highlightCode("x".repeat(CODE_HIGHLIGHT_LIMIT + 1), "typescript")).toBeUndefined();
+  });
+
+  it("渲染结果保留源码换行而不是压成一行", () => {
+    const { container } = render(() => CodePreview({ name: "main.ts", source: "const one = 1;\n\nconst two = 2;" }));
+    expect(container.querySelector("pre")?.textContent).toBe("const one = 1;\n\nconst two = 2;");
   });
 });

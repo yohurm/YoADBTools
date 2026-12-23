@@ -4,13 +4,13 @@
 
 import { Show, createEffect, onCleanup, onMount, untrack } from "solid-js";
 
-import { writeClipboard, clipboardFailureText, boundSerial, DEVICE_UNSELECTED, dialogFailureText, dialogOpenFile, dialogPickAccepted, dialogSaveFile, hostBaseName, ModuleTitle, type DeviceSession, type DialogPick } from "@yohu/api";
+import { writeClipboard, clipboardFailureText, boundSerial, DEVICE_UNSELECTED, dialogFailureText, dialogOpenFile, dialogPickAccepted, dialogSaveFile, hostBaseName, ModuleTitle, openPreviewWindow, type DeviceSession, type DialogPick, type PreviewWindowRequest } from "@yohu/api";
 import {
   YoBadge,
   YoButton,
   YoChrome,
   YoCollapse,
-  YoColResizer,
+  YoPaneResizer,
   YoEmptyState,
   YoIconButton,
   YoPage,
@@ -70,6 +70,22 @@ export function FileView(props: DeviceSession) {
   const singleListedFile = (): ReturnType<typeof listingStore.singleFile> => listingStore.singleFile();
   const singleListedEntry = (): ReturnType<typeof listingStore.singleEntry> => listingStore.singleEntry();
   const previewShown = (): boolean => listingStore.ui.previewOpen;
+  const previewContext = (): PreviewWindowRequest | undefined => {
+    const entry = singleListedEntry();
+    const serial = listingStore.serial();
+    const generation = listingStore.generation();
+    if (!entry || !serial || !generation) return undefined;
+    const path = childPath(listingStore.session.path, entry.name);
+    if (path.ok === false) return undefined;
+    return { serial, generation, path: path.path, entry };
+  };
+  const openPreviewPopup = (): void => {
+    const context = previewContext();
+    if (!context) return;
+    void openPreviewWindow(context).catch((error) => {
+      showFailure(String(error));
+    });
+  };
   const showFailure = (failure: string | undefined): void => {
     if (failure) toaster.show(failure, "error");
   };
@@ -318,7 +334,11 @@ export function FileView(props: DeviceSession) {
         ]}
       />
 
-      <div class="yohu-files__stage">
+      <div
+        class="yohu-files__stage"
+        data-preview-open={previewShown() ? "true" : "false"}
+        style={{ "--yohu-files-preview-width": `${listingStore.ui.previewWidth}px` }}
+      >
         <div class="yohu-files__explorer" data-drop="files">
           <YoPanel
             variant="pane"
@@ -342,19 +362,25 @@ export function FileView(props: DeviceSession) {
         </div>
         <Show when={previewShown()}>
           <div class="yohu-files__preview-resizer">
-            <YoColResizer
-              width={listingStore.ui.previewWidth}
+            <YoPaneResizer
+              value={listingStore.ui.previewWidth}
               minWidth={PREVIEW_MIN_WIDTH}
               maxWidth={PREVIEW_MAX_WIDTH}
               label="调节预览栏宽度"
+              side="end"
               onWidthChange={(width) => listingStore.setPreviewWidth(width)}
             />
           </div>
         </Show>
         <div class="yohu-files__preview-slot" data-drop="ignore">
           <YoCollapse open={previewShown()} axis="inline" recipe="panel" flex="hug">
-            <div class="yohu-files__preview-dock" style={{ width: `${listingStore.ui.previewWidth}px` }}>
-              <PreviewPane onDownload={startDownload} />
+            <div class="yohu-files__preview-dock">
+              <PreviewPane
+                context={previewContext}
+                onDownload={startDownload}
+                onClose={() => listingStore.togglePreview()}
+                onOpenWindow={openPreviewPopup}
+              />
             </div>
           </YoCollapse>
         </div>

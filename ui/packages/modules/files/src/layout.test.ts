@@ -207,8 +207,8 @@ describe("传输 toast 契约", () => {
 
 function loadPreviewPane(): string {
   const candidates = [
-    resolve(process.cwd(), "src/PreviewPane.tsx"),
-    resolve(process.cwd(), "packages/modules/files/src/PreviewPane.tsx"),
+    resolve(process.cwd(), "src/preview/PreviewPane.tsx"),
+    resolve(process.cwd(), "packages/modules/files/src/preview/PreviewPane.tsx"),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
@@ -269,8 +269,8 @@ describe("页眉按钮样式", () => {
     expect(previewPane).toContain("PREVIEW_TITLE");
     expect(previewPane).toContain("PREVIEW_COLLAPSE");
     expect(previewPane).not.toContain('title="收起预览"');
-    expect(previewPane).toContain('fileColumnHeader("type")');
-    expect(previewPane).toContain('fileColumnHeader("size")');
+    expect(previewPane).toContain("previewEntryTypeLabel");
+    expect(previewPane).toContain("previewEntrySizeText");
     expect(previewPane).toContain('term: "修改时间"');
   });
 });
@@ -317,21 +317,21 @@ describe("预览栏折叠", () => {
     expect(fileView).not.toContain("closedAttr");
     // 时长曲线归 L1/L3：files.css 一条 transition 都不写。
     expect(filesCss).not.toContain("transition");
-    expect(filesCss).not.toMatch(/\.yohu-files__stage[^}]*grid-template-columns/);
+    expect(filesCss).toMatch(/\.yohu-files__stage[^}]*grid-template-columns/);
   });
 
   it("拖动分隔线调整预览栏宽度", () => {
-    expect(fileView).toContain("YoColResizer");
+    expect(fileView).toContain("YoPaneResizer");
     expect(fileView).toContain('label="调节预览栏宽度"');
     expect(fileView).toContain("setPreviewWidth");
     expect(fileView).toContain("previewWidth");
     expect(filesCss).toContain(".yohu-files__preview-resizer");
-    expect(filesCss).toContain(".yohu-files__preview-resizer .yohu-col-resizer");
+    expect(filesCss).toContain("grid-template-columns: minmax(0, 1fr) var(--yohu-layout-hit-splitter) var(--yohu-files-preview-width)");
     expect(fileView).toContain("yohu-files__preview-dock");
     expect(filesCss).toMatch(
-      /\.yohu-files__preview-dock\s*\{[^}]*width:\s*var\(--yohu-layout-preview\)/,
+      /\.yohu-files__preview-dock\s*\{[^}]*width:\s*100%/,
     );
-    expect(filesCss).toMatch(/\.yohu-files__preview-dock\s*\{[^}]*flex:\s*0 0 auto/);
+    expect(filesCss).toMatch(/\.yohu-files__preview-dock\s*\{[^}]*height:\s*100%/);
     // 面板自己不再锁宽，否则会跟 YoPanel pane 变体的 flex 抢位。
     expect(filesCss).not.toMatch(/\.yohu-files__preview\s*\{/);
   });

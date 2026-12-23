@@ -171,9 +171,9 @@ describe("fileTypeLabel（类型列）", () => {
     expect(entrySizeText("symlink", 0, "—")).toBe("—");
     const dir = dirname(fileURLToPath(import.meta.url));
     const table = readFileSync(resolve(dir, "FileTable.tsx"), "utf8");
-    const preview = readFileSync(resolve(dir, "PreviewPane.tsx"), "utf8");
+    const preview = readFileSync(resolve(dir, "preview/PreviewPane.tsx"), "utf8");
     expect(table).toContain("entrySizeText");
-    expect(preview).toContain("entrySizeText");
+    expect(preview).toContain("previewEntrySizeText");
     expect(table).not.toContain("formatByteCount");
     expect(table).not.toContain('"ascending" | "descending" | "none"');
     expect(preview).not.toContain("formatByteCount");

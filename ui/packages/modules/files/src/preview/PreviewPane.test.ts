@@ -6,6 +6,13 @@ import { describe, expect, it } from "vitest";
 const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "PreviewPane.tsx"), "utf8");
 
 describe("预览媒体控件", () => {
+  it("通过上下文接入，不直接依赖文件列表 store", () => {
+    expect(source).toContain("context: Accessor<PreviewContext | undefined>");
+    expect(source).toContain("createPreviewStore()");
+    expect(source).not.toContain("listingStore");
+    expect(source).not.toContain("../model");
+  });
+
   it("使用 asset URL、原生控件和延迟加载", () => {
     expect(source).toContain("previewAssetUrl(path)");
     expect(source).toContain("controls");
@@ -18,5 +25,10 @@ describe("预览媒体控件", () => {
     expect(source).toContain("当前 WebView 无法解码此媒体");
     expect(source).toContain("filesPreviewOpenExternal(descriptor().id)");
     expect(source).toContain("下载文件");
+  });
+
+  it("提供独立窗口入口", () => {
+    expect(source).toContain('icon="window-restore"');
+    expect(source).toContain("onOpenWindow");
   });
 });
