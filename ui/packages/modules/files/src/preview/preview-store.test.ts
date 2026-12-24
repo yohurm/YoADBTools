@@ -127,4 +127,37 @@ describe("previewStore", () => {
     await vi.waitFor(() => expect(mocks.open).toHaveBeenCalledTimes(2));
     expect(previewStore.state.key).toBe("S1\u00004\u0000/sdcard/readme.txt");
   });
+
+  it("先到的失败事件也能结束加载，不会永久停在排队", async () => {
+    mocks.open.mockImplementation(async () => {
+      mocks.listeners[0]!(progress({ state: "unsupported", fault: { kind: "unsupported" } }));
+      return TICKET;
+    });
+    previewStore.select(FILE, "S1", 4, "/sdcard/readme.txt");
+    await vi.waitFor(() => expect(previewStore.state.status).toBe("unsupported"));
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  it("收到 ready 后，描述符未返回前仍显示加载态", async () => {
+    mocks.open.mockResolvedValue(TICKET);
+    mocks.get.mockReturnValue(new Promise(() => undefined));
+    previewStore.select(FILE, "S1", 4, "/sdcard/readme.txt");
+    await vi.waitFor(() => expect(previewStore.state.ticket).toEqual(TICKET));
+    mocks.listeners[0]!(progress({ state: "ready" }));
+    expect(previewStore.state.status).toBe("queued");
+  });
+
+  it("立即关闭后不再发起读取，并释放晚到的监听器", async () => {
+    const stop = vi.fn();
+    const api = await import("@yohu/api");
+    vi.spyOn(api, "onPreviewProgress").mockResolvedValueOnce(stop);
+    try {
+      previewStore.select(FILE, "S1", 4, "/sdcard/readme.txt");
+      previewStore.dispose();
+      await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
+      expect(mocks.open).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

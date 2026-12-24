@@ -34,6 +34,9 @@ export function createPreviewStore() {
   let activeRequest: PreviewRequest | undefined;
   let unlisten: (() => void) | undefined;
   let listening: Promise<void> | undefined;
+  let disposed = false;
+  // 后端可能先推送终态，再返回任务号。只暂存本次等待期间的终态。
+  const early = new Map<number, PreviewProgress>();
 
   function sameTicket(progress: PreviewProgress): boolean {
     return Boolean(
@@ -44,51 +47,65 @@ export function createPreviewStore() {
     );
   }
 
-  function listenOnce(): Promise<void> {
-    if (unlisten) return Promise.resolve();
-    if (listening) return listening;
-    listening = onPreviewProgress((progress) => {
-      if (!sameTicket(progress)) return;
-      setState({ status: progress.state, progress, fault: progress.fault, error: undefined });
-      if (progress.state === "ready") {
-        void filesPreviewGet(progress.id)
-          .then((descriptor) => {
-            if (sameTicket(progress)) setState("descriptor", descriptor);
-          })
-          .catch((error) => {
-            if (sameTicket(progress)) setState({ status: "failed", error: errorText(error) });
-          });
+  function readDescriptor(ticket: PreviewTicket, required: boolean): void {
+    void filesPreviewGet(ticket.id).then((descriptor) => {
+      if (ticket !== activeTicket || (state.status !== "queued" && state.status !== "running")) return;
+      setState({ status: "ready", descriptor, progress: undefined, fault: undefined, error: undefined });
+    }).catch((error) => {
+      if (required && ticket === activeTicket && state.status !== "ready") {
+        setState({ status: "failed", error: errorText(error) });
       }
-    }).then((dispose) => {
-      unlisten = dispose;
     });
-    return listening;
   }
 
-  async function open(request: PreviewRequest, key: string): Promise<void> {
-    await listenOnce();
+  function onProgress(progress: PreviewProgress): void {
+    if (!activeTicket) {
+      if (
+        state.status === "queued" && activeRequest?.serial === progress.serial &&
+        activeRequest.generation === progress.generation &&
+        progress.state !== "running" && progress.state !== "queued"
+      ) early.set(progress.id, progress);
+      return;
+    }
+    if (!sameTicket(progress) || (state.status !== "queued" && state.status !== "running")) return;
+    if (progress.state === "ready") {
+      // 描述符到达前继续显示加载状态，避免出现没有正文的 ready 帧。
+      readDescriptor(activeTicket, true);
+    } else {
+      setState({ status: progress.state, progress, fault: progress.fault, error: undefined });
+    }
+  }
+
+  function listenOnce(): Promise<void> {
+    if (unlisten) return Promise.resolve();
+    return listening ??= onPreviewProgress(onProgress).then((dispose) => {
+      if (disposed) dispose();
+      else unlisten = dispose;
+    }).finally(() => { listening = undefined; });
+  }
+
+  async function open(request: PreviewRequest): Promise<void> {
     try {
+      await listenOnce();
+      if (activeRequest !== request) return;
       const ticket = await filesPreviewOpen(request);
-      if (activeKey !== key) {
+      if (activeRequest !== request) {
         await filesPreviewCancel(ticket.id).catch(() => undefined);
         return;
       }
       activeTicket = ticket;
-      setState({ key, status: "queued", ticket, descriptor: undefined, fault: undefined, error: undefined });
-      // `files.preview.open` 可能在 invoke 返回前完成，读取一次补齐事件竞态。
-      void filesPreviewGet(ticket.id)
-        .then((descriptor) => {
-          if (activeTicket?.id === ticket.id && activeKey === key) {
-            setState({ status: "ready", descriptor, progress: undefined, fault: undefined, error: undefined });
-          }
-        })
-        .catch(() => undefined);
+      setState("ticket", ticket);
+      const progress = early.get(ticket.id);
+      early.clear();
+      if (progress && sameTicket(progress)) onProgress(progress);
+      else readDescriptor(ticket, false);
     } catch (error) {
-      if (activeKey === key) setState({ status: "failed", error: errorText(error) });
+      if (activeRequest === request) setState({ status: "failed", error: errorText(error) });
     }
   }
 
   function cancelActive(): void {
+    early.clear();
     if (!activeTicket) return;
     const ticket = activeTicket;
     activeTicket = undefined;
@@ -104,19 +121,21 @@ export function createPreviewStore() {
 
   function select(entry: PreviewEntry, serial: string, generation: number, path: string): void {
     const key = `${serial}\0${generation}\0${path}`;
-    if (key === activeKey) return;
+    if (disposed || key === activeKey) return;
     cancelActive();
     activeKey = key;
-    activeRequest = { serial, generation, path };
+    activeRequest = undefined;
+    setState({ key, status: "queued", ticket: undefined, descriptor: undefined, progress: undefined, fault: undefined, error: undefined });
     if (entry.kind !== "file") {
       setState({ key, status: "unsupported", fault: { kind: "not_a_file" }, error: "目录和链接不能作为文件预览" });
       return;
     }
-    setState({ key, status: "queued", descriptor: undefined, fault: undefined, error: undefined });
-    void open({ serial, generation, path }, key);
+    activeRequest = { serial, generation, path };
+    void open(activeRequest);
   }
 
   function dispose(): void {
+    disposed = true;
     cancelActive();
     unlisten?.();
     unlisten = undefined;
@@ -128,18 +147,17 @@ export function createPreviewStore() {
   async function clearCache(): Promise<void> {
     const ticket = activeTicket;
     const request = activeRequest;
-    const key = activeKey;
-    if (!ticket || !request || !key) return;
+    if (!ticket || !request) return;
     activeTicket = undefined;
     try {
       await filesPreviewClear(ticket.id);
     } catch (error) {
-      if (activeKey === key) setState({ status: "failed", error: errorText(error) });
+      if (activeRequest === request) setState({ status: "failed", error: errorText(error) });
       return;
     }
-    if (activeKey !== key) return;
+    if (activeRequest !== request) return;
     setState({ status: "queued", ticket: undefined, descriptor: undefined, progress: undefined, fault: undefined, error: undefined });
-    void open(request, key);
+    void open(request);
   }
 
   return { state, select, reset, dispose, clearCache };
