@@ -248,14 +248,13 @@ where
 
 fn render_text(source: &str, format: Option<PreviewTextFormat>) -> String {
     match format {
-        Some(PreviewTextFormat::Code) => preserve_code_lines(source),
+        Some(PreviewTextFormat::Code | PreviewTextFormat::Xml) => preserve_code_lines(source),
         Some(PreviewTextFormat::Markdown) => {
             yohu_textparsing::to_plain(source, yohu_textparsing::TextFormat::Markdown)
         }
         Some(PreviewTextFormat::Html) => {
             yohu_textparsing::to_plain(source, yohu_textparsing::TextFormat::Html)
         }
-        Some(PreviewTextFormat::Xml) => yohu_textparsing::Plain::to_plain(source),
         Some(PreviewTextFormat::Plain) | None => {
             yohu_textparsing::to_plain(source, yohu_textparsing::TextFormat::Plain)
         }
@@ -264,7 +263,7 @@ fn render_text(source: &str, format: Option<PreviewTextFormat>) -> String {
 
 /// 代码预览保留换行、缩进和空行，只统一平台换行符。普通文本继续使用共享规整引擎。
 fn preserve_code_lines(source: &str) -> String {
-    source.replace("\r\n", "\n").replace('\r', "\n").trim_end_matches('\n').to_string()
+    source.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 fn error_is_cancelled(error: &PreviewError) -> bool {
@@ -333,6 +332,15 @@ mod tests {
         assert_eq!(
             render_text(source, Some(PreviewTextFormat::Code)),
             "fn main() {\n    println!(\"one\");\n\n    println!(\"two\");\n}"
+        );
+    }
+
+    #[test]
+    fn xml_preview_keeps_entities_whitespace_and_cdata() {
+        let xml = "<root>\r\n\t<node text=\"a  &gt; b\"/>\r\n\r\n  <![CDATA[<keep/>]]>\r</root>\r\n";
+        assert_eq!(
+            render_text(xml, Some(PreviewTextFormat::Xml)),
+            "<root>\n\t<node text=\"a  &gt; b\"/>\n\n  <![CDATA[<keep/>]]>\n</root>\n"
         );
     }
 
