@@ -1,6 +1,6 @@
 import type { Accessor, JSX } from "solid-js";
 
-import { YoButton, YoDialog, YoScroller } from "@yohu/ui";
+import { YoButton, YoDialog } from "@yohu/ui";
 
 import { PREVIEW_TITLE } from "../preview-label";
 import { PreviewBody } from "./PreviewBody";
@@ -15,10 +15,11 @@ export interface PreviewDialogProps {
 
 /** 应用内弹窗预览：同窗口内的 YoDialog，不创建原生窗口，不共享文件列表 store。 */
 export function PreviewDialog(props: PreviewDialogProps): JSX.Element {
+  const name = () => props.context()?.entry.name;
   return (
     <YoDialog
       open={props.open}
-      title={PREVIEW_TITLE}
+      title={name() ? `${PREVIEW_TITLE} · ${name()}` : PREVIEW_TITLE}
       width={880}
       height={640}
       bodyPad="none"
@@ -27,9 +28,7 @@ export function PreviewDialog(props: PreviewDialogProps): JSX.Element {
       footer={<YoButton buttonStyle="normal" tone="accent" onClick={props.onClose}>关闭</YoButton>}
     >
       <div class="yohu-files__preview-dialog">
-        <YoScroller>
-          <PreviewBody context={props.context} onDownload={props.onDownload} />
-        </YoScroller>
+        <PreviewBody expanded context={props.context} onDownload={props.onDownload} />
       </div>
     </YoDialog>
   );

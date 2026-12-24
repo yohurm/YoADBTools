@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
+import { filesPreviewCancel, filesPreviewGet, filesPreviewOpen } from "@yohu/api";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 
 import type { PreviewContext } from "./preview-model";
 
@@ -15,6 +17,7 @@ vi.mock("@yohu/api", async (importOriginal) => {
   };
 });
 
+import { PreviewPane } from "./PreviewPane";
 import { PreviewDialog } from "./PreviewDialog";
 
 const CONTEXT: PreviewContext = {
@@ -28,6 +31,7 @@ describe("PreviewDialog 应用内弹窗", () => {
   it("open=false 时不渲染对话框", () => {
     render(() => <PreviewDialog open={() => false} context={() => CONTEXT} onClose={() => {}} />);
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(filesPreviewOpen).not.toHaveBeenCalled();
   });
 
   it("open 时用 YoDialog 打开当前文件预览，关闭按钮回调 onClose", () => {
@@ -39,5 +43,42 @@ describe("PreviewDialog 应用内弹窗", () => {
     expect(document.body.textContent).toContain("readme.txt");
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("未选择文件时禁用放大入口", () => {
+    render(() => <PreviewPane context={() => undefined} onExpand={() => {}} />);
+    expect((screen.getByRole("button", { name: "弹窗预览" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("侧栏和弹窗独立读取，关闭、重新打开和 Escape 不影响侧栏", async () => {
+    let ticket = 100;
+    vi.mocked(filesPreviewOpen).mockImplementation(async ({ serial, generation }) => ({ serial, generation, id: ++ticket }));
+    vi.mocked(filesPreviewGet).mockImplementation(async (id) => ({
+      id, name: "readme.txt", kind: "text", size: 4, text: "a\n\nb", truncated: false,
+    }));
+    const [open, setOpen] = createSignal(false);
+    const { container } = render(() => <>
+      <PreviewPane context={() => CONTEXT} onExpand={() => setOpen(true)} />
+      <PreviewDialog open={open} context={() => CONTEXT} onClose={() => setOpen(false)} />
+    </>);
+    const pane = await within(container).findByRole("document");
+    const trigger = screen.getByRole("button", { name: "弹窗预览" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: /readme.txt/ });
+    const code = await within(dialog).findByRole("document");
+    expect(code.querySelectorAll("[data-line]")).toHaveLength(3);
+    expect(dialog.querySelector(".yohu-files__preview-summary")).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(filesPreviewCancel).toHaveBeenCalledWith(102);
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    await within(await screen.findByRole("dialog")).findByRole("document");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(filesPreviewCancel).toHaveBeenCalledWith(103);
+    expect(filesPreviewCancel).not.toHaveBeenCalledWith(101);
+    expect(within(container).getByRole("document")).toBe(pane);
   });
 });

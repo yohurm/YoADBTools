@@ -32,7 +32,7 @@ export function PreviewContent(props: PreviewContentProps): JSX.Element {
   );
   return (
     <div class="yohu-files__preview-rendered" data-preview-kind={props.descriptor.kind}>
-      <div class="yohu-files__preview-kind">{previewKindLabel(props.descriptor.kind)}</div>
+      <Show when={media()}><div class="yohu-files__preview-kind">{previewKindLabel(props.descriptor.kind)}</div></Show>
       <Show when={media()}><div class="yohu-files__preview-actions"><YoButton buttonStyle="normal" tone="neutral" onClick={() => void filesPreviewOpenExternal(props.descriptor.id)}>用系统打开</YoButton><YoButton buttonStyle="normal" tone="neutral" onClick={() => props.onClear?.()}>清除缓存并重读</YoButton></div></Show>
       <Switch>
         <Match when={props.descriptor.kind === "text"}><CodePreview name={props.descriptor.name} source={props.descriptor.text ?? ""} format={props.descriptor.text_format} language={codeLanguageForName(props.descriptor.name)} /><Show when={props.descriptor.truncated}><div class="yohu-files__preview-status">内容已截取到预览上限</div></Show></Match>
