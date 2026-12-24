@@ -125,7 +125,13 @@
   min-height: 0;
 }
 
+.yohu-files__preview-info {
+  --yohu-scroll-flex: 0 1 auto;
+  --yohu-scroll-max-block: 50%;
+}
+
 .yohu-files__preview-dialog {
+  --preview-code-font: var(--yohu-font-body);
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -198,97 +204,11 @@
   margin-top: var(--yohu-space-xs);
 }
 
-.yohu-files__code-preview {
-  width: 100%;
+.yohu-files__preview-rendered[data-preview-kind="text"] {
+  flex: 1 1 0;
+  min-height: 0;
   min-width: 0;
-  margin-top: var(--yohu-space-xs);
-}
-
-.yohu-files__code-surface {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  max-height: 28rem;
-  padding: var(--yohu-space-xs) 0;
-  border: var(--yohu-stroke-hairline) solid var(--yohu-border);
-  border-radius: var(--yohu-radius-sm);
-  background: var(--yohu-surface-2);
-  color: var(--yohu-fg);
-  font-family: var(--yohu-font-mono);
-  font-size: var(--yohu-font-caption);
-  line-height: var(--yohu-font-leading-data);
-  overflow: hidden;
-}
-
-.yohu-files__code-scroll {
-  min-width: 0;
-  min-height: var(--yohu-control-height);
-  max-height: 28rem;
-}
-
-.yohu-files__code-plane {
-  position: relative;
-  min-width: 100%;
-  transform-origin: 0 0;
-  will-change: transform;
-}
-
-.yohu-files__code-window {
-  position: absolute;
-  inset-inline-start: 0;
-}
-
-.yohu-files__code-line {
-  display: grid;
-  grid-template-columns: calc(var(--yohu-space-xl) + var(--yohu-space-sm)) minmax(0, 1fr);
-  align-items: start;
-  min-width: 100%;
-  padding: 0 var(--yohu-space-sm);
-  box-sizing: border-box;
-  white-space: pre;
-}
-
-.yohu-files__code-line-number {
-  padding-inline-end: var(--yohu-space-sm);
-  color: var(--yohu-fg-3);
-  text-align: right;
-  user-select: none;
-  white-space: pre;
-}
-
-.yohu-files__code-line-text {
-  min-width: max-content;
-  white-space: pre;
-}
-
-/* 分栏拖动阶段代码视图保持 no-wrap，指针帧只移动一个平面。 */
-.yohu-split-view[data-resizing] .yohu-files__code-plane {
-  will-change: transform;
-}
-
-.yohu-files__code-line-text .hljs-comment,
-.yohu-files__code-line-text .hljs-quote {
-  color: var(--yohu-fg-3);
-}
-
-.yohu-files__code-line-text .hljs-keyword,
-.yohu-files__code-line-text .hljs-selector-tag,
-.yohu-files__code-line-text .hljs-literal,
-.yohu-files__code-line-text .hljs-section {
-  color: var(--yohu-accent);
-}
-
-.yohu-files__code-line-text .hljs-string,
-.yohu-files__code-line-text .hljs-title,
-.yohu-files__code-line-text .hljs-name,
-.yohu-files__code-line-text .hljs-attr {
-  color: var(--yohu-success);
-}
-
-.yohu-files__code-line-text .hljs-number,
-.yohu-files__code-line-text .hljs-symbol,
-.yohu-files__code-line-text .hljs-bullet {
-  color: var(--yohu-error);
+  padding: 0 var(--yohu-space-md) var(--yohu-space-md);
 }
 
 .yohu-files__preview-image,

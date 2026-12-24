@@ -1,0 +1,121 @@
+.yohu-files__code-preview,
+.yohu-files__code-surface {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.yohu-files__code-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--yohu-space-sm);
+  color: var(--yohu-fg-2);
+  font-size: var(--yohu-font-caption);
+  font-variant-numeric: tabular-nums;
+  padding-bottom: var(--yohu-space-xs);
+}
+
+.yohu-files__code-surface {
+  box-sizing: border-box;
+  padding: var(--yohu-space-xs) 0;
+  border: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  border-radius: var(--yohu-radius-sm);
+  background: var(--yohu-surface-2);
+  color: var(--yohu-fg);
+  font-family: var(--yohu-font-mono);
+  font-size: var(--preview-code-font, var(--yohu-font-caption));
+  font-variant-ligatures: none;
+  overflow: hidden;
+}
+
+.yohu-files__code-scroll {
+  --yohu-scroll-flex: 1 1 0;
+}
+
+.yohu-files__code-plane {
+  position: relative;
+  height: 100%;
+  overflow: clip;
+  contain: strict;
+  container-type: inline-size;
+  user-select: text;
+  cursor: text;
+}
+
+.yohu-files__code-ruler {
+  position: absolute;
+  visibility: hidden;
+  width: 100ch;
+}
+
+.yohu-files__code-window,
+.yohu-files__code-gutter {
+  position: absolute;
+  top: 0;
+  will-change: transform;
+}
+
+.yohu-files__code-window {
+  left: calc(var(--code-gutter) + 1ch);
+  width: max-content;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.yohu-files__code-gutter {
+  left: 0;
+  width: var(--code-gutter);
+  background: var(--yohu-surface-2);
+  border-inline-end: var(--yohu-stroke-hairline) solid var(--yohu-border);
+  color: var(--yohu-fg-2);
+  text-align: right;
+  user-select: none;
+  cursor: default;
+}
+
+.yohu-files__code-line,
+.yohu-files__code-line-number {
+  display: flex;
+  align-items: center;
+  height: var(--code-height);
+}
+
+/* 自动展开的 XML 在窄栏保留各级相对缩进，最多用去视口的 36%。 */
+.yohu-files__code-line-text {
+  margin-inline-start: calc(var(--xml-indent, 0) * (min(1ch, 1.5cqi) - 1ch));
+}
+
+.yohu-files__code-line-number {
+  justify-content: flex-end;
+  padding-inline-end: 1ch;
+}
+
+.yohu-files__code-line-text .hljs-comment,
+.yohu-files__code-line-text .hljs-quote {
+  color: var(--yohu-fg-2);
+}
+
+.yohu-files__code-line-text .hljs-keyword,
+.yohu-files__code-line-text .hljs-selector-tag,
+.yohu-files__code-line-text .hljs-literal,
+.yohu-files__code-line-text .hljs-section,
+.yohu-files__code-line-text .hljs-name {
+  color: color-mix(in srgb, var(--yohu-accent) 65%, var(--yohu-fg));
+}
+
+.yohu-files__code-line-text .hljs-title,
+.yohu-files__code-line-text .hljs-attr {
+  color: color-mix(in srgb, var(--yohu-warn) 60%, var(--yohu-fg));
+}
+
+.yohu-files__code-line-text .hljs-string {
+  color: color-mix(in srgb, var(--yohu-success) 62%, var(--yohu-fg));
+}
+
+.yohu-files__code-line-text .hljs-number,
+.yohu-files__code-line-text .hljs-symbol,
+.yohu-files__code-line-text .hljs-bullet {
+  color: color-mix(in srgb, var(--yohu-error) 65%, var(--yohu-fg));
+}
