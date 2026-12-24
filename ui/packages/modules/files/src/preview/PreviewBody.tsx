@@ -38,16 +38,18 @@ export function PreviewBody(props: PreviewBodyProps): JSX.Element {
         <Show when={!props.expanded || !readyText()}>
           <YoScroller class={readyText() ? "yohu-files__preview-info" : undefined}>
             <div class="yohu-files__preview-body">
-              <div class="yohu-files__preview-summary">
-                <YoFileIcon name={entry().name} folder={previewEntryOpensAsDir(entry().kind)} size={Layout.IconPreview} />
-                <div class="yohu-files__preview-summary-copy"><div class="yohu-files__preview-name">{entry().name}</div><div class="yohu-files__preview-summary-type">{previewEntryTypeLabel(entry())}</div></div>
-              </div>
-              <YoDescriptionList items={[
-                { term: "类型", detail: previewEntryTypeLabel(entry()) },
-                { term: "大小", detail: previewEntrySizeText(entry()) || previewEmptyDetail() },
-                { term: "修改时间", detail: entry().mtime || previewEmptyDetail() },
-                { term: "权限", detail: entry().permission },
-              ]} />
+              <Show when={!props.expanded}>
+                <div class="yohu-files__preview-summary">
+                  <YoFileIcon name={entry().name} folder={previewEntryOpensAsDir(entry().kind)} size={Layout.IconPreview} />
+                  <div class="yohu-files__preview-summary-copy"><div class="yohu-files__preview-name">{entry().name}</div><div class="yohu-files__preview-summary-type">{previewEntryTypeLabel(entry())}</div></div>
+                </div>
+                <YoDescriptionList items={[
+                  { term: "类型", detail: previewEntryTypeLabel(entry()) },
+                  { term: "大小", detail: previewEntrySizeText(entry()) || previewEmptyDetail() },
+                  { term: "修改时间", detail: entry().mtime || previewEmptyDetail() },
+                  { term: "权限", detail: entry().permission },
+                ]} />
+              </Show>
               <Show when={!readyText()}>
                 <div class="yohu-files__preview-content" aria-live="polite">
                   <Switch>

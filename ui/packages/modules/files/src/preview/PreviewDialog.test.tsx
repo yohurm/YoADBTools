@@ -9,6 +9,7 @@ vi.mock("@yohu/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@yohu/api")>();
   return {
     ...actual,
+    previewAssetUrl: () => "asset://localhost/preview.png",
     filesPreviewOpen: vi.fn(() => new Promise(() => undefined)),
     filesPreviewGet: vi.fn(),
     filesPreviewCancel: vi.fn(async () => undefined),
@@ -48,6 +49,20 @@ describe("PreviewDialog 应用内弹窗", () => {
   it("未选择文件时禁用放大入口", () => {
     render(() => <PreviewPane context={() => undefined} onExpand={() => {}} />);
     expect((screen.getByRole("button", { name: "弹窗预览" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("图片弹窗用标题标识文件，保留媒体操作区", async () => {
+    const entry = { ...CONTEXT.entry, name: "preview.png" };
+    const context = { ...CONTEXT, path: "/sdcard/preview.png", entry };
+    vi.mocked(filesPreviewOpen).mockResolvedValueOnce({ serial: "S1", generation: 3, id: 80 });
+    vi.mocked(filesPreviewGet).mockResolvedValueOnce({
+      id: 80, name: entry.name, kind: "image", size: 4, truncated: false, asset_path: "preview.png",
+    });
+    render(() => <PreviewDialog open={() => true} context={() => context} onClose={() => {}} />);
+    const dialog = await screen.findByRole("dialog", { name: /preview.png/ });
+    await within(dialog).findByRole("button", { name: "用系统打开" });
+    expect(dialog.querySelector("img")?.getAttribute("src")).toBe("asset://localhost/preview.png");
+    expect(dialog.querySelector(".yohu-files__preview-summary")).toBeNull();
   });
 
   it("侧栏和弹窗独立读取，关闭、重新打开和 Escape 不影响侧栏", async () => {
