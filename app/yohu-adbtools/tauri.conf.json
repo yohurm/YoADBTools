@@ -31,7 +31,15 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$LOCALDATA/YohuAdbTools/cache/previews/**/*",
+          "$HOME/Library/Application Support/YohuAdbTools/cache/previews/**/*",
+          "$HOME/.local/share/YohuAdbTools/cache/previews/**/*"
+        ]
+      },
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost; media-src 'self' asset: http://asset.localhost; connect-src 'self'"
     }
   },
   "bundle": {

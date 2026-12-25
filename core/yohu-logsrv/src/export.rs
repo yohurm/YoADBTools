@@ -19,7 +19,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use yohu_domain::{format_log_line, log_filter_matches};
+use yohu_domain::{format_log_line, log_filter::LogMatcher};
 use yohu_protocol::{ExportResult, LogFilter};
 
 use crate::capture::LogError;
@@ -37,8 +37,20 @@ impl LogExporter {
         dest: Option<&Path>,
         default_dir: Option<&Path>,
     ) -> Result<ExportResult, LogError> {
+        Self::export_source(rings, serial, None, from_seq, filter, dest, default_dir)
+    }
+
+    pub fn export_source(
+        rings: &RingStore,
+        serial: &str,
+        snapshot_id: Option<u64>,
+        from_seq: u64,
+        filter: &LogFilter,
+        dest: Option<&Path>,
+        default_dir: Option<&Path>,
+    ) -> Result<ExportResult, LogError> {
         // 先判定登记：未登记直接失败，不猜目录、不写空文件。
-        let Some(ring) = rings.try_ring(serial) else {
+        let Some(ring) = rings.source(serial, snapshot_id) else {
             return Err(LogError::RingNotRegistered);
         };
         let path = resolve_dest(dest, default_dir, serial)?;
@@ -47,8 +59,9 @@ impl LogExporter {
         let mut writer = io::BufWriter::new(file);
         let mut write_err: Option<io::Error> = None;
         let mut count = 0u64;
+        let matcher = LogMatcher::new(filter);
         ring.for_each_from(from_seq, through, |line| {
-            if write_err.is_some() || !log_filter_matches(filter, line) {
+            if write_err.is_some() || !matcher.matches(line.pid, line.level, &line.tag, &line.msg) {
                 return;
             }
             if let Err(e) = writeln!(writer, "{}", format_log_line(line)) {
@@ -176,6 +189,35 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn export_uses_stopped_source_and_clear_boundary() {
+        let dir = scratch("stopped");
+        let store = RingStore::new(10);
+        let ring = store.ensure_ring("A");
+        ring.push(line(1, "discard"));
+        ring.push(line(1, "kept"));
+        let id = store.freeze("A").unwrap();
+        ring.clear();
+        ring.push(line(1, "next run"));
+        let out = dir.join("stopped.txt");
+        let result = LogExporter::export_source(
+            &store,
+            "A",
+            Some(id),
+            1,
+            &LogFilter::default(),
+            Some(&out),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.lines, 1);
+        let text = fs::read_to_string(&out).unwrap();
+        assert!(text.contains("kept"));
+        assert!(!text.contains("next run"));
+        assert!(!text.contains("discard"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
     /// 契约：从未开始采集的 serial 不得导出——报 `RingNotRegistered`，且不落盘。
     #[test]
     fn unregistered_serial_is_rejected_without_writing() {
@@ -241,8 +283,8 @@ mod tests {
     fn missing_export_dir_is_not_an_io_error() {
         let rings = RingStore::new(100);
         rings.ensure_ring("S1");
-        let err = LogExporter::export(&rings, "S1", 0, &LogFilter::default(), None, None)
-            .unwrap_err();
+        let err =
+            LogExporter::export(&rings, "S1", 0, &LogFilter::default(), None, None).unwrap_err();
         assert!(matches!(err, LogError::ExportDir));
         assert_eq!(err.to_string(), "未指定导出目录");
         assert!(!err.to_string().contains("导出失败"));
@@ -261,9 +303,8 @@ mod tests {
         let rings = RingStore::new(100);
         rings.ensure_ring("S1").push(line(1, "keep"));
 
-        let result =
-            LogExporter::export(&rings, "S1", 0, &LogFilter::default(), None, Some(&dir))
-                .expect("export");
+        let result = LogExporter::export(&rings, "S1", 0, &LogFilter::default(), None, Some(&dir))
+            .expect("export");
         let name = Path::new(&result.path)
             .file_name()
             .expect("file name")

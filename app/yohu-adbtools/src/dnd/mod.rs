@@ -77,7 +77,7 @@ pub async fn drag_out(
     if req.items.is_empty() {
         return Err(FileError::EmptyTree(String::new()).into());
     }
-    let roots = host_tree(state.browser.drag_roots(&req.items)?);
+    let roots = host_tree(state.services.browser.drag_roots(&req.items)?);
     if roots.is_empty() {
         return Err(FileError::EmptyTree(
             req.items
@@ -88,7 +88,7 @@ pub async fn drag_out(
         .into());
     }
 
-    let root = state.paths.drag_out_dir();
+    let root = state.services.paths.drag_out_dir();
     fs::create_dir_all(&root).map_err(|_| local_fail(&root))?;
     let session_id = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -107,7 +107,7 @@ pub async fn drag_out(
     };
     #[cfg(windows)]
     if payload.lock_items().iter().any(|entry| entry.is_dir) {
-        let browser = state.browser.clone();
+        let browser = state.services.browser.clone();
         let serial = payload.serial.clone();
         let generation = req.generation;
         let remotes: Vec<String> = payload
@@ -142,6 +142,7 @@ pub async fn drag_out(
         if payload.lock_items().iter().any(|entry| entry.is_dir) {
             let remotes: Vec<String> = req.items.iter().map(|item| item.remote.clone()).collect();
             let tree = state
+                .services
                 .browser
                 .list_tree(
                     &payload.serial,

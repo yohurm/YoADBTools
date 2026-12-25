@@ -81,7 +81,7 @@ fn deliver(
 }
 
 fn context(state: &AppState, serial: &str, generation: u64) -> PasteContext {
-    let control = state.mirror.can_control(serial, generation);
+    let control = state.services.mirror.can_control(serial, generation);
     PasteContext {
         control,
         file_stage: control,
@@ -109,7 +109,10 @@ pub(crate) fn send(
     ) {
         Err(reason) => Ok(refused(reason)),
         Ok(plan) => deliver(plan, |messages| {
-            state.mirror.enqueue_controls(serial, generation, messages)
+            state
+                .services
+                .mirror
+                .enqueue_controls(serial, generation, messages)
         }),
     }
 }
@@ -124,13 +127,15 @@ pub(crate) async fn paste(
         generation,
         intent,
     } = req;
-    if !state.mirror.can_control(&serial, generation) {
+    if !state.services.mirror.can_control(&serial, generation) {
         return Ok(refused(PasteRefusal::ControlOff));
     }
-    let job = state
-        .mirror_sessions
-        .pastes
-        .begin(&serial, generation, &state.root_cancel);
+    let job =
+        state
+            .jobs
+            .mirror_sessions
+            .pastes
+            .begin(&serial, generation, &state.shared.root_cancel);
     let snapshot = clipboard::read(app).await.map_err(PasteError::Clipboard)?;
     let content = ClipContent::from_snapshot(&snapshot);
     let _turn = job.turn().await?;
@@ -141,7 +146,10 @@ pub(crate) async fn paste(
     match plan.kind {
         ClipKind::Files | ClipKind::Image => stage::run(state, &job, plan).await,
         _ => deliver(plan, |messages| {
-            state.mirror.enqueue_controls(&serial, generation, messages)
+            state
+                .services
+                .mirror
+                .enqueue_controls(&serial, generation, messages)
         }),
     }
 }

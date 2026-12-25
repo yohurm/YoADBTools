@@ -11,7 +11,7 @@ serde_json.workspace = true
 yohu-protocol.workspace = true
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 serde.workspace = true
 serde_json.workspace = true
@@ -32,6 +32,7 @@ yohu-files.workspace = true
 yohu-mirror.workspace = true
 yohu-update.workspace = true
 yohu-download.workspace = true
+yohu-textparsing.workspace = true
 bzip2 = "0.5"
 png = "0.17"
 sha2 = "0.10"

@@ -14,9 +14,7 @@
 //! 级别与 Tag 之间的 `/` 只认第一个（`<ids> <LEVEL>/<tag>`）：Tag 本身可以含 `/`（`OkHttp/4.9.0`）。
 
 use time::{Duration as TimeDuration, OffsetDateTime, UtcOffset};
-use yohu_domain::{
-    canonicalize_datetime, format_datetime, is_log_level_char, is_zone_token,
-};
+use yohu_domain::{canonicalize_datetime, format_datetime, is_log_level_char, is_zone_token};
 
 use crate::record::LogRecord;
 
@@ -112,7 +110,11 @@ fn normalize_header_priority(raw: char) -> char {
 fn parse_process_ids(ids: &str) -> Option<(Option<String>, u32, u32)> {
     let parts: Vec<&str> = ids.split(':').map(str::trim).collect();
     match parts.as_slice() {
-        [pid, tid] => Some((None, parse_pid(id_token(pid)?), parse_thread_id(id_token(tid)?))),
+        [pid, tid] => Some((
+            None,
+            parse_pid(id_token(pid)?),
+            parse_thread_id(id_token(tid)?),
+        )),
         [uid, pid, tid] => Some((
             Some(id_token(uid)?.to_string()),
             parse_pid(id_token(pid)?),
@@ -240,8 +242,9 @@ mod tests {
 
     #[test]
     fn parses_official_standard_header() {
-        let header = parse_long_header("[ 2026-08-18 16:39:11.760 2977: 2988 D/PhoneInterfaceManager ]")
-            .expect("header");
+        let header =
+            parse_long_header("[ 2026-08-18 16:39:11.760 2977: 2988 D/PhoneInterfaceManager ]")
+                .expect("header");
         assert_eq!(header.pid, 2977);
         assert_eq!(header.tid, 2988);
         assert_eq!(header.level, 'D');
@@ -441,7 +444,10 @@ mod tests {
     #[test]
     fn month_day_header_without_year_is_rejected() {
         // 产品 argv 固定 `long,uid,year`；无年份形状（`08-18 16:39:11.760`）不得被当墙钟头
-        assert!(parse_long_header("[ 08-18 16:39:11.760 2977: 2988 D/PhoneInterfaceManager ]").is_none());
+        assert!(
+            parse_long_header("[ 08-18 16:39:11.760 2977: 2988 D/PhoneInterfaceManager ]")
+                .is_none()
+        );
         assert!(parse_long_header("[ 08-18 16:39:11.760   123:   45 D/Tag      ]").is_none());
     }
 

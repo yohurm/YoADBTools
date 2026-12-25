@@ -20,7 +20,7 @@ pub async fn set(
     key: SettingKey,
     value: &serde_json::Value,
 ) -> Result<AppSettings, SettingsStoreError> {
-    let updated = state.settings.set(key, value)?;
+    let updated = state.services.settings.set(key, value)?;
 
     if key == SettingKey::BufferCapacity {
         // 唯一壳侧写点：容量策略在 `capture_runs::apply_buffer_capacity`。
@@ -29,12 +29,15 @@ pub async fn set(
 
     if key == SettingKey::MirrorOpenh264 {
         if !updated.mirror_openh264 {
-            if let Some(token) = state.openh264_acquire.lock().await.take() {
+            if let Some(token) = state.jobs.openh264_acquire.lock().await.take() {
                 token.cancel();
             }
         }
         #[cfg(target_os = "linux")]
-        state.present.set_openh264_enabled(updated.mirror_openh264);
+        state
+            .services
+            .present
+            .set_openh264_enabled(updated.mirror_openh264);
     }
 
     // 投屏输入映射（ADR-v6-052）：右键 / 中键策略立即下发到呈现线程。
@@ -42,21 +45,22 @@ pub async fn set(
         key,
         SettingKey::MirrorRightClick | SettingKey::MirrorMiddleClick
     ) {
-        crate::mirror_present::apply_settings_mapping(&state.present, &updated);
+        crate::mirror_present::apply_settings_mapping(&state.services.present, &updated);
     }
 
     if key == SettingKey::AdbPath {
         let path = user_adb_path(&updated.adb_path);
-        state.app_log.info(if path.is_none() {
+        state.services.app_log.info(if path.is_none() {
             "ADB 路径已重置为自动解析".to_string()
         } else {
             format!("ADB 路径已切换: {}", updated.adb_path)
         });
-        state.client.set_user_path(path);
+        state.services.client.set_user_path(path);
         crate::browse_runs::reset_transport(state).await;
     }
 
     let _ = state
+        .shared
         .event_tx
         .send(AppEvent::SettingsChanged {
             key: key.as_str().to_string(),

@@ -7,5 +7,5 @@ use yohu_protocol::{IpcError, TaskInfo};
 
 #[tauri::command(rename = "task.list")]
 pub fn task_list(state: State<'_, AppState>) -> Result<Vec<TaskInfo>, IpcError> {
-    Ok(state.tasks.summary())
+    Ok(state.services.tasks.summary())
 }

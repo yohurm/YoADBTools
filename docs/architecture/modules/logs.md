@@ -1,6 +1,6 @@
 # 模块：日志分析
 
-> 当前实现以 ADR-v6-050 为准。本文只描述已经落地的视口架构，历史设计不作为实现依据。
+> 采集环见 ADR-v6-050，阅读状态与停止快照见 [ADR-v6-056](../adr/ADR-v6-056.md)。
 
 ## 模块边界
 
@@ -28,13 +28,13 @@ adb logcat -v long,uid,year
   → AppEvent::LogAppended{serial,last_seq}
   → @yohu/api onLogAppended
   → capture-subscriptions
-  → capture-orchestrator / viewport-page
+  → session-reader / stream/read-queue
   → log.query（core 过滤和分页）
-  → panel-projection / follow-state
+  → panel / stream/reading
   → LogDocument / LogAnalyzerView
 ```
 
-`log/appended` 只携带设备环的最新序号，不携带正文。UI 收到水位后，以每个采集窗口的 `lastSeenSeq` 发起 `log.query`。过滤表达式由会话生成，过滤执行在 core，返回结果始终按序号升序排列。
+`log/appended` 只携带设备环的最新序号，不携带正文。只有跟随窗口收到水位后才以 `lastSeenSeq` 发起 `log.query`。过滤表达式由会话生成，过滤执行在 core，返回结果始终按序号升序排列。
 
 ### 启停与世代
 
@@ -46,10 +46,11 @@ adb logcat -v long,uid,year
   → log/captureState running
 
 窗口 hold 从 1 变为 0
-  → unsubscribeSession
+  → 切换到历史阅读状态
   → log.capture.stop
   → CaptureSlots Stopping → Empty
   → log/captureState stopped
+  → log.freeze 保留窗口历史
   → CaptureRuns 关闭对应 (serial,generation) 任务
 ```
 
@@ -57,7 +58,7 @@ adb logcat -v long,uid,year
 
 ### 导出与诊断
 
-`log.export` 由 `capture_runs::export` 读取环快照并按 domain 过滤后落盘。`log.range` 是离线可用的低层原始环读取接口，只服务诊断和集成工具，不参与 UI 视口主链。UI 实时显示只使用 `log.query`。
+`log.export` 由 `capture_runs::export` 读取实时环或窗口指定的停止快照，按 domain 过滤后落盘。`log.range` 是离线可用的低层原始环读取接口，只服务诊断和集成工具，不参与 UI 视口主链。UI 实时显示只使用 `log.query`。
 
 ## core 组件职责
 
@@ -84,8 +85,8 @@ adb logcat -v long,uid,year
 log-model
   ← device-projection
   ← session-lifecycle
-  ← panel-projection
-  ← follow-state
+  ← panel / stream/reading / stream/read-queue / stream/archives
+  ← session-reader
   ← workspace
 ```
 
@@ -93,9 +94,10 @@ log-model
 - `session-lifecycle` 管理窗口创建、关闭、重命名、复制和设备绑定。
 - `capture-orchestrator` 只负责启停和世代对账。
 - `capture-subscriptions` 只负责事件订阅和解绑。
-- `viewport-page` 只负责 `loadPage`、`catchUp`、`loadOlder`、`loadNewer` 四类查询。
-- `panel-projection` 将 `LogQueryPage` 投影为窗口行，并执行容量裁剪、去重和信号派生。
-- `follow-state` 只拥有 following、frozenThroughSeq、pendingCount 和 fromSeq。
+- `session-reader` 处理设备水位、离底阅读、暂停、筛选和分页。
+- `stream/reading` 定义阅读状态转移，`stream/read-queue` 合并追尾并废弃迟到的响应。
+- `stream/archives` 管理停止快照的生命周期和离线后备页。
+- `panel` 负责不可变文档的追加、替换、前插和信号计数。
 - `workspace` 只装配切片并转发窗口命令。
 - `LogAnalyzerView` 负责 DOM、可见性和原生 Selection。store 不导入 DOM API。
 

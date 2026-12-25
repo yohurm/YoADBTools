@@ -23,7 +23,7 @@ pub async fn mirror_start(
 #[tauri::command(rename = "mirror.stop")]
 pub async fn mirror_stop(state: State<'_, AppState>, serial: String) -> Result<(), IpcError> {
     tracing::info!(serial = %serial, "mirror.stop");
-    state.mirror.stop(&serial).await;
+    state.services.mirror.stop(&serial).await;
     Ok(())
 }
 
@@ -59,8 +59,12 @@ pub async fn mirror_close_control(
     state: State<'_, AppState>,
     serial: String,
 ) -> Result<(), IpcError> {
-    state.mirror.close_control(&serial).map_err(ipc_mirror)?;
-    state.mirror.republish(&serial).await;
+    state
+        .services
+        .mirror
+        .close_control(&serial)
+        .map_err(ipc_mirror)?;
+    state.services.mirror.republish(&serial).await;
     Ok(())
 }
 
@@ -106,13 +110,13 @@ pub fn mirror_present_set_active(
     active: bool,
     dark: bool,
 ) -> Result<(), IpcError> {
-    state.present.set_active(active, dark);
+    state.services.present.set_active(active, dark);
     Ok(())
 }
 
 #[tauri::command(rename = "mirror.layout")]
 pub async fn mirror_layout(state: State<'_, AppState>, req: MirrorLayout) -> Result<(), IpcError> {
-    state.present.layout(req);
+    state.services.present.layout(req);
     Ok(())
 }
 

@@ -66,8 +66,8 @@ pub(crate) fn parse_ps_row(line: &str) -> Option<ProcRow> {
 pub fn shutdown(state: &AppState) {
     // 物化会用根令牌的子令牌，先完成有时限的提交。
     crate::clipboard::commit_on_exit(state);
-    state.root_cancel.cancel();
-    state.present.shutdown();
+    state.shared.root_cancel.cancel();
+    state.services.present.shutdown();
     let parent = std::process::id();
     let started = Instant::now();
     tauri::async_runtime::block_on(async {
@@ -87,10 +87,10 @@ pub fn shutdown(state: &AppState) {
             }
         }
     });
-    if let Err(e) = state.settings.save_atomic() {
+    if let Err(e) = state.services.settings.save_atomic() {
         tracing::warn!("退出时保存设置失败: {e}");
     }
-    crate::dnd::cleanup_stale(&state.paths.drag_out_dir());
+    crate::dnd::cleanup_stale(&state.services.paths.drag_out_dir());
     // 已提交的文件仍由系统剪贴板引用，留到下次启动清理。
 }
 

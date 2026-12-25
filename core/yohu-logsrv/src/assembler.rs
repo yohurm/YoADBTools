@@ -314,7 +314,10 @@ Message 3
         assert_eq!(done.len(), 1, "带 / 的 Tag 头必须闭合上一条，不得被当正文");
         assert_eq!(done[0].tag, "First");
         assert_eq!(done[0].msg, "first body");
-        assert!(!done[0].msg.contains("OkHttp"), "上一条正文不得吞下下一条头");
+        assert!(
+            !done[0].msg.contains("OkHttp"),
+            "上一条正文不得吞下下一条头"
+        );
         asm.ingest("second body");
         let second = asm.take().expect("second");
         assert_eq!(second.tag, "OkHttp/4.9.0");

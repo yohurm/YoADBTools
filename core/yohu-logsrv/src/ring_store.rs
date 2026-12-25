@@ -11,12 +11,14 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use yohu_protocol::{LogFilter, LogLine};
+use yohu_protocol::LogLine;
 
 use crate::ring::{ring_capacity, RingBuffer};
 
 pub struct RingStore {
     capacity: AtomicUsize,
+    archives: Mutex<HashMap<u64, (String, Arc<RingBuffer>)>>,
+    next_archive: std::sync::atomic::AtomicU64,
     rings: Mutex<HashMap<String, Arc<RingBuffer>>>,
 }
 
@@ -25,6 +27,8 @@ impl RingStore {
         Self {
             capacity: AtomicUsize::new(ring_capacity(capacity)),
             rings: Mutex::new(HashMap::new()),
+            archives: Mutex::new(HashMap::new()),
+            next_archive: std::sync::atomic::AtomicU64::new(1),
         }
     }
 
@@ -104,34 +108,33 @@ impl RingStore {
         }
     }
 
-    /// 环边界 `(first_seq, last_seq)`；未登记返回 `(0,0)`。
-    pub(crate) fn bounds(&self, serial: &str) -> (u64, u64) {
-        self.try_ring(serial)
-            .map(|ring| ring.bounds())
-            .unwrap_or((0, 0))
+    /// 归档与采集环分开持有。撤销归档后不得回退到同设备的新一轮采集。
+    pub fn freeze(&self, serial: &str) -> Option<u64> {
+        let snapshot = self.try_ring(serial)?.freeze()?;
+        let id = self.next_archive.fetch_add(1, Ordering::Relaxed);
+        self.archives
+            .lock()
+            .expect("archive lock poisoned")
+            .insert(id, (serial.to_owned(), Arc::new(snapshot)));
+        Some(id)
     }
 
-    /// 环是否为空。与 `bounds()` 分开提供，避免把 seq=0 的单行误判为空环。
-    pub(crate) fn is_empty(&self, serial: &str) -> bool {
-        self.try_ring(serial)
-            .map(|ring| ring.is_empty())
-            .unwrap_or(true)
+    pub fn release(&self, id: u64) {
+        let removed = self
+            .archives
+            .lock()
+            .expect("archive lock poisoned")
+            .remove(&id);
+        drop(removed);
     }
 
-    /// core 侧过滤分页（ADR-v6-050）。
-    pub(crate) fn query(
-        &self,
-        serial: &str,
-        filter: &LogFilter,
-        from_seq: u64,
-        to_seq: u64,
-        limit: usize,
-        backward: bool,
-    ) -> (Vec<LogLine>, bool) {
-        match self.try_ring(serial) {
-            Some(ring) => ring.query_filtered(filter, from_seq, to_seq, limit, backward),
-            None => (Vec::new(), false),
-        }
+    pub(crate) fn source(&self, serial: &str, id: Option<u64>) -> Option<Arc<RingBuffer>> {
+        let Some(id) = id else {
+            return self.try_ring(serial);
+        };
+        let archives = self.archives.lock().expect("archive lock poisoned");
+        let (owner, source) = archives.get(&id)?;
+        (owner == serial).then(|| Arc::clone(source))
     }
 }
 
@@ -149,6 +152,81 @@ mod tests {
             msg: msg.into(),
             ..LogLine::default()
         }
+    }
+
+    #[test]
+    fn stopped_history_survives_eviction_clear_and_device_reuse() {
+        use yohu_protocol::{LogFilter, LogQueryDirection, LogQueryRequest};
+        let store = RingStore::new(4000);
+        let ring = store.ensure_ring("A");
+        assert_eq!(store.freeze("A"), None);
+        for i in 0..4000 {
+            let mut row = line("history");
+            if i == 1 || i == 2100 {
+                row.level = 'E';
+            }
+            ring.push(row);
+        }
+        let id = store.freeze("A").unwrap();
+        store.set_capacity(10);
+        store.clear("A");
+        ring.push(line("new run"));
+        assert!(store.source("B", Some(id)).is_none());
+        let history = store.source("A", Some(id)).unwrap();
+        let mut req = LogQueryRequest {
+            serial: "A".into(),
+            snapshot_id: Some(id),
+            filter: LogFilter {
+                levels: vec!['E'],
+                ..Default::default()
+            },
+            direction: LogQueryDirection::Backward,
+            from_seq: u64::MAX,
+            to_seq: 0,
+            limit: 1,
+        };
+        let page = history.page(req.clone());
+        assert_eq!(page.lines[0].seq, 2100);
+        assert!(page.has_more);
+        assert_eq!(page.ring_last_seq, 3999);
+        req.from_seq = 2099;
+        assert_eq!(history.page(req.clone()).lines[0].seq, 1);
+        req.to_seq = 2;
+        assert!(history.page(req.clone()).lines.is_empty());
+        req.to_seq = 4000;
+        req.from_seq = 0;
+        req.direction = LogQueryDirection::Forward;
+        assert_eq!(history.page(req).lines[0].seq, 1);
+        store.release(id);
+        assert!(store.source("A", Some(id)).is_none());
+        assert_eq!(
+            store.source("A", None).unwrap().snapshot(0, 1)[0].msg,
+            "new run"
+        );
+    }
+
+    #[test]
+    fn backward_query_never_lowers_a_clear_boundary_above_the_tail() {
+        use yohu_protocol::{LogFilter, LogQueryDirection, LogQueryRequest};
+        let store = RingStore::new(10);
+        let ring = store.ensure_ring("A");
+        ring.push(line("zero"));
+        let mut req = LogQueryRequest {
+            serial: "A".into(),
+            snapshot_id: None,
+            filter: LogFilter::default(),
+            direction: LogQueryDirection::Backward,
+            from_seq: u64::MAX,
+            to_seq: 1,
+            limit: 100,
+        };
+        let page = ring.page(req.clone());
+        assert!(!page.ring_empty);
+        assert!(page.lines.is_empty());
+        req.to_seq = 0;
+        assert_eq!(ring.page(req.clone()).lines.len(), 1);
+        ring.clear();
+        assert!(ring.page(req).ring_empty);
     }
 
     /// 读路径不得懒创建：`try_ring` / `snapshot` / `last_seq` / `clear` 都不建环。

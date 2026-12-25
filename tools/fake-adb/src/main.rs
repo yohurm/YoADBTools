@@ -160,7 +160,8 @@ fn main() {
         std::process::exit(0);
     }
 
-    if joined.contains("shell ls") || joined.contains("ls -lla") || joined.contains("__YOHU_BROWSE") {
+    if joined.contains("shell ls") || joined.contains("ls -lla") || joined.contains("__YOHU_BROWSE")
+    {
         write_browse_payload(&mut out, &script.ls);
         out.flush().ok();
         std::process::exit(0);

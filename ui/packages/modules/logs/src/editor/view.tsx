@@ -122,8 +122,7 @@ export function EditorView(props: {
   onInlineScroll?: (left: number) => void;
   keyword: Accessor<string>;
   following: Accessor<boolean>;
-  paused: Accessor<boolean>;
-  docShift: Accessor<number>;
+  onRead: () => void;
   onAtBottomChange: (atBottom: boolean) => void;
   onAtTopChange?: (atTop: boolean) => void;
   onRowContextMenu: (row: { line: LogLine }, event: MouseEvent) => void;
@@ -162,14 +161,30 @@ export function EditorView(props: {
     }
   });
 
-  const items = createMemo(() => {
+  // 分页补偿使用排版后的视觉行，自动换行与多行消息均计入高度。
+  const visual = createMemo<{ lines: VisualLine[]; shift: number }>((previous) => {
     rev();
-    return board.project(
+    const lines = board.project(
       logDoc.messages.length === 0 ? EMPTY_MESSAGES : logDoc.messages,
       props.rowChars(),
       props.layout(),
     );
+    const old = previous?.lines;
+    let shift = previous?.shift ?? 0;
+    if (old?.length && lines.length && old[0] !== lines[0]) {
+      const a = old[0]!;
+      const b = lines[0]!;
+      if (a.seq > b.seq) {
+        const added = lines.findIndex((item) => item.line === a.line && item.wrapIndex === a.wrapIndex);
+        if (added > 0) shift -= added;
+      } else if (a.seq < b.seq && old.at(-1)!.seq >= b.seq) {
+        const removed = old.indexOf(b);
+        if (removed > 0) shift += removed;
+      }
+    }
+    return { lines, shift };
   });
+  const items = () => visual().lines;
 
   /** 关键字是行级着色依赖：先收成字符串 memo，日志批更新不得把每行 effect 全唤醒。 */
   const keyword = createMemo(() => props.keyword());
@@ -184,19 +199,22 @@ export function EditorView(props: {
     <ViewBind.Provider
       value={{ keyword }}
     >
-      <div class="yohu-logs__view" data-layout={props.layout()} ref={(el) => { viewEl = el; }}>
+      <div
+        class="yohu-logs__view"
+        data-layout={props.layout()}
+        ref={(el) => { viewEl = el; }}
+        onPointerDown={(event) => {
+          if (event.target instanceof Element && event.target.closest(".yohu-logs__row")) props.onRead();
+        }}
+      >
         <YoVirtualList<VisualLine>
           items={items}
           itemHeight={props.itemHeight}
           getItemKey={visualRowKey}
           contentWidth={contentWidth}
-          autoScrollToBottom={() => props.following() && !props.paused()}
-          lineScale={() => {
-            const total = items().length;
-            if (total <= 0) return undefined;
-            return { total, at: 0 };
-          }}
-          docShift={props.docShift}
+          autoScrollToBottom={props.following}
+          lineScale={() => ({ total: items().length, at: 0 })}
+          docShift={() => visual().shift}
           onAtBottomChange={props.onAtBottomChange}
           onAtTopChange={props.onAtTopChange}
           ariaLabel="日志列表"

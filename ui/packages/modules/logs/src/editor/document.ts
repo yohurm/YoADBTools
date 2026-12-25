@@ -7,6 +7,7 @@
 
 import {
   formatColCharsKey,
+  formatMessage,
   formatMessages,
   formatOptionsKey,
   type ContentBar,
@@ -79,7 +80,7 @@ function syncDiff(prev: readonly ViewRow[], next: readonly ViewRow[]): SyncDiff 
   if (keep > next.length) {
     return null;
   }
-  if (keep > 0 && prev[prev.length - 1]!.line.seq !== next[keep - 1]!.line.seq) {
+  if (keep > 0 && (prev[evicted] !== next[0] || prev[prev.length - 1] !== next[keep - 1])) {
     return null;
   }
   return { evicted, tailStart: keep };
@@ -103,10 +104,25 @@ export class LogDocument {
   setOptions(next: FormatOptions): boolean {
     const key = formatOptionsKey(next);
     const colKey = formatColCharsKey(next);
-    if (this.opts && key === this.key) {
+    const prev = this.opts;
+    if (prev && key === this.key) {
       this.opts = next;
       if (colKey === this.colKey) {
-        return false;
+        if (!next.display.app || prev.appNames === next.appNames) return false;
+        // ps 快照包含临时进程。只有本页用到的 PID 名称改变时才重排对应消息。
+        let updated: DocMessage[] | undefined;
+        for (let i = 0; i < this.source.length; i++) {
+          const row = this.source[i]!;
+          const { pid, level } = row.line;
+          if (level === "?" || prev.appNames?.[pid] === next.appNames?.[pid]) continue;
+          const formatted = formatMessage(row.line, next);
+          if (formatted.text === this.items[i]!.text) continue;
+          updated ??= this.items.slice();
+          updated[i] = toDocMessage(row, formatted);
+        }
+        if (!updated) return false;
+        this.items = updated;
+        return true;
       }
       // 列宽提交（拖宽抬起）只重排一次；拖动过程不写 colChars。
       this.colKey = colKey;
@@ -188,15 +204,14 @@ export class LogDocument {
       return this.reload(rows);
     }
     const { evicted, tailStart } = diff;
-    if (evicted > 0) {
-      this.evictFront(evicted);
-    }
-    const tail = rows.slice(tailStart);
-    if (tail.length > 0) {
-      this.append(tail);
-    }
+    // source 已是完整只读页，直接接管。只格式化新尾，避免先裁再拼两份临时文档。
     this.source = rows;
-    return evicted > 0 || tail.length > 0;
+    if (!evicted && tailStart === rows.length) return false;
+    const fresh = paintRows(rows.slice(tailStart), this.opts);
+    const messages = this.items.slice(evicted);
+    messages.push(...fresh);
+    this.items = messages;
+    return true;
   }
 
   clear(): void {

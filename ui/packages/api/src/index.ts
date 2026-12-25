@@ -34,6 +34,7 @@ export * from "./import-presence";
 export * from "./mirror-session";
 export * from "./transfer-state";
 export * from "./paste-state";
+export * from "./preview";
 export * from "./library-entry";
 export * from "./library-expand";
 export * from "./update-stage";

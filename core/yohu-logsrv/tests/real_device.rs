@@ -42,9 +42,7 @@ fn snapshot_lines(service: &CaptureService, serial: &str) -> Vec<yohu_protocol::
 }
 
 fn spawn_event_pump(mut rx: mpsc::Receiver<AppEvent>) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        while rx.recv().await.is_some() {}
-    })
+    tokio::spawn(async move { while rx.recv().await.is_some() {} })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

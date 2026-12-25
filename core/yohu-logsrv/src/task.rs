@@ -138,7 +138,10 @@ mod tests {
         )
         .await;
         let elapsed = started.elapsed();
-        assert!(elapsed < STOP_JOIN + Duration::from_secs(1), "实测 {elapsed:?}");
+        assert!(
+            elapsed < STOP_JOIN + Duration::from_secs(1),
+            "实测 {elapsed:?}"
+        );
     }
 
     #[tokio::test]

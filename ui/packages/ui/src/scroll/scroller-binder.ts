@@ -68,7 +68,7 @@ export interface ScrollerBinderHost {
    * 用户手势（滚轮 / 拖轨 / 翻页 / 键盘）引起的偏移，在事件里同步上报。
    * 跟尾判定不能等帧拍：等一帧，新数据批已经把视口钉回尾部，用户的滚动就被吃掉。
    */
-  onUserScroll?: (block: number, inline: number) => void;
+  onUserScroll?: (block: number, inline: number, atEnd: boolean | null) => void;
 }
 
 export interface ScrollerBinder {
@@ -95,6 +95,7 @@ export interface ScrollerBinder {
   valueNow: () => number;
   valueNowInline: () => number;
   sync: () => void;
+  syncExtent: () => void;
   onLanePointerDown: (event: PointerEvent) => void;
   onLanePointerMove: (event: PointerEvent) => void;
   onLanePointerUp: (event: PointerEvent) => void;
@@ -148,6 +149,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   let pageHold: ReturnType<typeof setTimeout> | undefined;
   let pageTimer: ReturnType<typeof setInterval> | undefined;
   let ro: ResizeObserver | undefined;
+  let observesChildren = false;
   let paintFrame = 0;
   const session = createScrollerSession();
   const metrics: ScrollerMetrics = {
@@ -158,6 +160,8 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   };
   /** 视口/声明尺变化后置脏；滚动热路径只读缓存，不再每帧强制布局。 */
   let metricsDirty = true;
+  // 视口尺寸只由挂载、显式重测和 ResizeObserver 更新。声明的内容尺寸独立变化。
+  let viewport: { block: number; inline: number } | undefined;
   /** 已上报给调用方的偏移：滚轮合并到 rAF，一帧最多一次 onOffset。 */
   let emittedBlock = Number.NaN;
   let emittedInline = Number.NaN;
@@ -198,9 +202,12 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   };
 
   const refreshMetrics = (el: HTMLElement): ScrollerMetrics => {
-    metrics.viewBlock = resolveScrollerViewFromGutter(el.clientHeight, gutterInline());
-    metrics.viewInline = resolveScrollerViewFromGutter(el.clientWidth, gutter());
     const declared = host.extent?.();
+    if (!declared || !viewport?.block || !viewport.inline || !ro) {
+      viewport = { block: el.clientHeight, inline: el.clientWidth };
+    }
+    metrics.viewBlock = resolveScrollerViewFromGutter(viewport.block, gutterInline());
+    metrics.viewInline = resolveScrollerViewFromGutter(viewport.inline, gutter());
     const measuredBlock = declared ? 0 : measureFlow(el);
     const measuredInline = declared || !scrollerAxisIsBoth(host.axis()) ? metrics.viewInline : measureFlowInline(el);
     const content = resolveScrollerContentBox(declared, measuredBlock, measuredInline, metrics.viewInline);
@@ -221,9 +228,11 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   };
 
   /** 用户手势后的同步上报：跟尾/触底判定走这一条，不排进 rAF。 */
-  const emitUserScroll = (): void => {
+  const emitUserScroll = (horizontal = false): void => {
     const off = session.offset();
-    host.onUserScroll?.(off.block, off.inline);
+    // 直接使用运动模型的边界，包含横向滚动条占用的高度。横向手势不改变跟随意图。
+    const end = resolveScrollerScrollEnd(metrics.viewBlock, metrics.contentBlock);
+    host.onUserScroll?.(off.block, off.inline, horizontal ? null : off.block >= end);
   };
 
   const commitPhase = (
@@ -480,7 +489,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
         thumbTop: thumbLeft,
       }),
     );
-    emitUserScroll();
+    emitUserScroll(true);
   };
 
   const onWheel = (event: WheelEvent): void => {
@@ -505,7 +514,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
       if (next === off.inline) return;
       blockEvent(event);
       applyScrollLeft(next);
-      emitUserScroll();
+      emitUserScroll(true);
       return;
     }
     const end = resolveScrollerScrollEnd(metrics.viewBlock, metrics.contentBlock);
@@ -555,6 +564,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
     ro?.disconnect();
     if (typeof ResizeObserver === "undefined") return;
     ro = new ResizeObserver(() => {
+      viewport = undefined;
       if (host.traveling()) return;
       metricsDirty = true;
       paint();
@@ -566,7 +576,8 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
       }
     });
     ro.observe(el);
-    if (host.extent?.() != null) return;
+    observesChildren = host.extent?.() == null;
+    if (!observesChildren) return;
     for (let i = 0; i < el.children.length; i += 1) {
       const child = el.children[i];
       if (child instanceof HTMLElement) ro.observe(child);
@@ -727,7 +738,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
         next,
       }),
     );
-    emitUserScroll();
+    emitUserScroll(true);
   };
 
   const onInlineLanePointerDown = (event: PointerEvent): void => {
@@ -865,6 +876,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   const attachView = (el: HTMLDivElement): void => {
     detachView();
     view = el;
+    viewport = undefined;
     metricsDirty = true;
     if (scrollerDriveIsFlow(drive())) stopScroll = listen(el, "scroll", onNativeScroll, { passive: true });
     else stopScroll = () => {};
@@ -883,11 +895,16 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
     laneInline = el;
   };
 
-  const sync = (): void => {
+  const syncExtent = (): void => {
     metricsDirty = true;
-    if (view) observe(view);
+    if (view && (!ro || observesChildren || !host.extent?.())) observe(view);
     paint();
     if (scrollerBarIsAuto(host.barState())) scheduleHide();
+  };
+
+  const sync = (): void => {
+    viewport = undefined;
+    syncExtent();
   };
 
   const valueNow = (): number =>
@@ -933,6 +950,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
     valueNow,
     valueNowInline,
     sync,
+    syncExtent,
     onLanePointerDown,
     onLanePointerMove,
     onLanePointerUp,

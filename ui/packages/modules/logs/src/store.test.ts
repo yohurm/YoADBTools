@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   logCaptureStatus: vi.fn(),
   logClearDevice: vi.fn(),
   logQuery: vi.fn(),
+  logFreeze: vi.fn(),
+  logRelease: vi.fn(),
   logExport: vi.fn(),
   logProcessSnapshot: vi.fn(),
   logPackageSnapshot: vi.fn(),
@@ -59,6 +61,8 @@ vi.mock("@yohu/api", async (importOriginal) => {
     logCaptureStop: (...a: unknown[]) => mocks.logCaptureStop(...a),
     logCaptureStatus: (...a: unknown[]) => mocks.logCaptureStatus(...a),
     logClearDevice: (...a: unknown[]) => mocks.logClearDevice(...a),
+    logFreeze: (...a: unknown[]) => mocks.logFreeze(...a),
+    logRelease: (...a: unknown[]) => mocks.logRelease(...a),
     logQuery: (...a: unknown[]) => mocks.logQuery(...a),
     logExport: (...a: unknown[]) => mocks.logExport(...a),
     logProcessSnapshot: (...a: unknown[]) => mocks.logProcessSnapshot(...a),
@@ -214,16 +218,26 @@ beforeEach(() => {
   mocks.logCaptureStart.mockReset();
   mocks.logCaptureStop.mockReset();
   mocks.logCaptureStatus.mockReset();
+  const snapshots = new Map<number, LogLine[]>();
+  let nextId = 0;
+  mocks.logFreeze.mockReset().mockImplementation(async (serial: string) => {
+    const rows = rings.get(serial);
+    if (!rows?.length) return null;
+    snapshots.set(++nextId, rows.slice());
+    return nextId;
+  });
+  mocks.logRelease.mockReset().mockImplementation(async (id: number) => snapshots.delete(id));
   mocks.logQuery.mockReset();
   mocks.logQuery.mockImplementation(async (req: {
       serial: string;
+      snapshot_id?: number;
       filter: Parameters<typeof matchesWireFilter>[1];
       from_seq: number;
       to_seq: number;
       limit: number;
       direction: "forward" | "backward";
     }) => {
-      const all = rings.get(req.serial) ?? [];
+      const all = (req.snapshot_id ? snapshots.get(req.snapshot_id) : rings.get(req.serial)) ?? [];
       const first = all[0]?.seq ?? 0;
       const last = all[all.length - 1]?.seq ?? 0;
       const lo = req.direction === "backward" ? req.to_seq : req.from_seq;
@@ -490,8 +504,10 @@ describe("logStore 批量事件管线（消费端过滤，ADR-v6-006）", () => 
     expect(store.state.sessions[0]!.visible).toHaveLength(2);
     store.detachFollow(id);
     expect(store.state.sessions[0]!.following).toBe(false);
+    const reading = store.state.sessions[0]!.visible;
     await push("S1", [mk(2), mk(3)]);
-    expect(store.state.sessions[0]!.visible.map((r) => r.line.seq)).toEqual([0, 1, 2, 3]);
+    expect(store.state.sessions[0]!.visible).toBe(reading);
+    expect(reading.map((r) => r.line.seq)).toEqual([0, 1]);
     expect(store.state.sessions[0]!.pendingCount).toBe(2);
     expect(store.state.sessions[0]!.following).toBe(false);
     expect(ringSize("S1")).toBe(4);
@@ -1554,5 +1570,209 @@ describe("logStore 会话列视图（colChars / headShift 单源）", () => {
   it("未会话 id 写入静默忽略，不抛错", () => {
     const store = wiredStore();
     expect(() => store.setColumnView(999_999, { headShift: 3 })).not.toThrow();
+  });
+});
+
+describe("Logcat 历史与视口隔离", () => {
+  it("采集中先筛选再停止，切换无命中、不同级别和全部均读同一批历史", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await store.patchFilter(s.id, { levels: ["W"] });
+    await push("S1", [mk(0, { level: "W" }), mk(1, { level: "E" }), mk(2)]);
+    await store.stopCapture();
+    await store.patchFilter(s.id, { levels: ["F"] });
+    expect(s.visible).toHaveLength(0);
+    await store.patchFilter(s.id, { levels: ["E"] });
+    expect(s.visible.map(r => r.line.seq)).toEqual([1]);
+    await store.patchFilter(s.id, { levels: [] });
+    expect(s.visible.map(r => r.line.seq)).toEqual([0, 1, 2]);
+    expect(s.capturing).toBe(false);
+  });
+
+  it("离开底部后大量追加不改动阅读窗口，回底一次取最新有界文档", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    store.setBufferCapacity(100);
+    await push("S1", [mk(0), mk(1)]);
+    store.detachFollow(s.id);
+    const reading = s.visible;
+    mocks.logQuery.mockClear();
+    await push("S1", Array.from({ length: 10000 }, (_, i) => mk(i + 2)));
+    expect(s.visible).toBe(reading);
+    expect(mocks.logQuery).not.toHaveBeenCalled();
+    expect(s.pendingCount).toBe(10000);
+    await store.resumeFollow(s.id);
+    expect(s.visible).toHaveLength(100);
+    expect(s.visible.at(-1)?.line.seq).toBe(10001);
+    expect(s.pendingCount).toBe(0);
+    expect(mocks.logQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("清空窗口后旧请求不得复活行，重新筛选也要遵守清空边界", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await push("S1", [mk(0), mk(1)]);
+    const filter = store.patchFilter(s.id, { keyword: "m" });
+    await store.clearVisible(s.id);
+    await filter;
+    expect(s.visible).toHaveLength(0);
+    await push("S1", [mk(2)]);
+    await store.patchFilter(s.id, { keyword: "" });
+    expect(s.visible.map(r => r.line.seq)).toEqual([2]);
+  });
+
+  it("设备掉线丢失环后反复过滤仍能还原本地文档", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await push("S1", [mk(0), mk(1, { level: "W" })]);
+    rings.delete("S1");
+    mocks.deviceOfflineHandlers.at(-1)?.({ serial: "S1" });
+    await store.patchFilter(s.id, { keyword: "missing" });
+    await store.patchFilter(s.id, { keyword: "" });
+    expect(s.visible.map(r => r.line.seq)).toEqual([0, 1]);
+  });
+
+  it("停止前补齐离底水位，停止后筛选仍包含最后一批日志", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await push("S1", [mk(0)]);
+    store.detachFollow(s.id);
+    await push("S1", [mk(1, { level: "E" })]);
+    await store.stopCapture();
+    await store.patchFilter(s.id, { levels: ["E"] });
+    expect(s.visible.map(r => r.line.seq)).toEqual([1]);
+  });
+});
+
+describe("日志读取的并发边界", () => {
+  it("离底打断在途追尾，暂停、回前台和迟到页都不得跳过新行", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await push("S1", [mk(0)]);
+    const original = s.visible;
+    let finish!: () => void;
+    const query = mocks.logQuery.getMockImplementation()!;
+    mocks.logQuery.mockImplementationOnce(req => new Promise<void>(resolve => { finish = resolve; }).then(() => query(req)));
+    await push("S1", [mk(1)]);
+    store.detachFollow(s.id);
+    await store.setPaused(s.id, true);
+    store.resumeVisible();
+    await push("S1", [mk(2)]);
+    finish();
+    await store.setPaused(s.id, false);
+    expect(s.visible).toBe(original);
+    expect(s.mode).toBe("reading");
+    expect(s.pendingCount).toBe(2);
+    expect(s.lastSeenSeq).toBe(0);
+    await store.resumeFollow(s.id);
+    expect(s.visible.map(r => r.line.seq)).toEqual([0, 1, 2]);
+  });
+
+  it("滚到底后立刻再次上滑，迟到的尾页不能恢复跟随", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await push("S1", [mk(0), mk(1)]);
+    store.detachFollow(s.id);
+    await push("S1", [mk(2)]);
+    const returning = store.resumeFollow(s.id);
+    store.detachFollow(s.id);
+    await returning;
+    expect(s.mode).toBe("reading");
+    expect(s.visible.map(r => r.line.seq)).toEqual([0, 1]);
+    expect(s.pendingCount).toBe(1);
+  });
+
+  it("停止窗口保留跨页历史，设备继续写入、淘汰和重启不改变导出源", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await push("S1", Array.from({ length: 6000 }, (_, i) => mk(i, { level: i === 1 ? "E" : "I" })));
+    expect(s.visible[0]?.line.seq).toBe(4000);
+    await store.stopCapture();
+    rings.set("S1", [mk(6000, { level: "E" })]);
+    await store.patchFilter(s.id, { levels: ["E"] });
+    expect(s.visible.map(r => r.line.seq)).toEqual([1]);
+    await store.patchFilter(s.id, { levels: [] });
+    await store.loadOlder(s.id);
+    await store.loadOlder(s.id);
+    expect(s.visible[0]?.line.seq).toBe(3000);
+    expect(s.hasNewer).toBe(true);
+    await store.loadNewer(s.id);
+    expect(s.visible[0]?.line.seq).toBe(3500);
+    expect(s.hasNewer).toBe(true);
+    await store.loadNewer(s.id);
+    expect(s.visible.at(-1)?.line.seq).toBe(5999);
+    expect(s.hasNewer).toBe(false);
+    await store.exportSession(s.id);
+    expect(mocks.logExport).toHaveBeenCalledWith(expect.objectContaining({ snapshot_id: 1 }));
+    store.closeSession(s.id);
+    await Promise.resolve();
+    expect(mocks.logRelease).toHaveBeenCalledWith(1);
+  });
+
+  it("停止并立刻重新开始时，离底、暂停和旧快照不能影响新采集", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await push("S1", [mk(0)]);
+    store.detachFollow(s.id);
+    await store.setPaused(s.id, true);
+    const stopping = store.stopCapture();
+    const starting = store.startCapture();
+    await Promise.all([stopping, starting]);
+    await push("S1", [mk(0, { msg: "new" })]);
+    expect(s.mode).toBe("tail");
+    expect(s.visible.map(r => r.line.msg)).toEqual(["new"]);
+    expect(mocks.logRelease).toHaveBeenCalledWith(1);
+  });
+
+  it("失败的启动确认保留可重复查询的旧历史", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await push("S1", [mk(0), mk(1, { level: "E" })]);
+    await store.stopCapture();
+    mocks.logCaptureStatus.mockResolvedValueOnce({ serial: "S1", generation: 2, capturing: false });
+    await store.startCapture();
+    await store.patchFilter(s.id, { levels: ["E"] });
+    expect(s.visible.map(r => r.line.seq)).toEqual([1]);
+    expect(mocks.logRelease).not.toHaveBeenCalled();
+  });
+
+  it("停止时关闭会话，随后生成的快照也释放", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    let ready!: (key: number) => void;
+    mocks.logFreeze.mockReturnValueOnce(new Promise<number>(resolve => { ready = resolve; }));
+    const stopping = store.stopCapture();
+    store.closeSession(s.id);
+    ready(42);
+    await stopping;
+    expect(mocks.logRelease).toHaveBeenCalledWith(42);
+  });
+
+  it("清空要越过已通知但尚未读入的行，向前翻页不能越界", async () => {
+    const store = await liveStore();
+    const s = store.state.sessions[0]!;
+    await push("S1", [mk(0)]);
+    store.detachFollow(s.id);
+    await push("S1", [mk(1), mk(2)]);
+    await store.clearVisible(s.id);
+    await push("S1", [mk(3)]);
+    await store.loadOlder(s.id);
+    await store.stopCapture();
+    await store.patchFilter(s.id, { levels: [] });
+    expect(s.fromSeq).toBe(3);
+    expect(s.visible.map(r => r.line.seq)).toEqual([3]);
+  });
+
+  it("同一设备进程列表重复通知不触发整页查询", async () => {
+    const store = wiredStore();
+    store.createSession({ kind: "package", pkg: "a", includeChild: true }, "A");
+    await store.startCapture();
+    const update = () => mocks.processIndexHandlers.at(-1)?.({
+      serial: "S1", generation: 1, entries: [{ pid: 1, name: "a" }], degraded: false,
+    });
+    update();
+    mocks.logQuery.mockClear();
+    for (let i = 0; i < 50; i++) update();
+    expect(mocks.logQuery).not.toHaveBeenCalled();
   });
 });

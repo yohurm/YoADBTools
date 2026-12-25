@@ -122,12 +122,12 @@ fn task_labels(direction: Direction, req: &TransferRequest) -> (String, String) 
 pub fn run(app: AppHandle, req: TransferRequest, direction: Direction) -> TransferRun {
     let state = app.state::<AppState>();
     let (name, detail) = task_labels(direction, &req);
-    let task_id = state.tasks.register(name, detail, None);
-    let transfers = state.transfers.clone();
-    let sink = state.event_tx.clone();
-    let guard = state.transfer_runs.allocate(
-        &state.root_cancel,
-        Some((Arc::clone(&state.tasks), task_id)),
+    let task_id = state.services.tasks.register(name, detail, None);
+    let transfers = state.services.transfers.clone();
+    let sink = state.shared.event_tx.clone();
+    let guard = state.jobs.transfer_runs.allocate(
+        &state.shared.root_cancel,
+        Some((Arc::clone(&state.services.tasks), task_id)),
     );
     let id = guard.id;
     let spec = transfer_spec(id, req, direction);
@@ -137,7 +137,7 @@ pub fn run(app: AppHandle, req: TransferRequest, direction: Direction) -> Transf
         match result {
             Ok(_) => Ok(id),
             Err(e) => {
-                state.app_log.error(format!("传输失败: {e}"));
+                state.services.app_log.error(format!("传输失败: {e}"));
                 Err(e)
             }
         }
@@ -164,17 +164,18 @@ pub async fn run_untracked(
     direction: Direction,
     cancel: CancellationToken,
 ) -> Result<u32, FileError> {
-    let guard = state.transfer_runs.allocate(&cancel, None);
+    let guard = state.jobs.transfer_runs.allocate(&cancel, None);
     let spec = transfer_spec(guard.id, req, direction);
     state
+        .services
         .transfers
-        .run(spec, guard.cancel.clone(), state.event_tx.clone())
+        .run(spec, guard.cancel.clone(), state.shared.event_tx.clone())
         .await
         .map(|_| guard.id)
 }
 
 pub fn cancel(state: &AppState, id: u32) {
-    state.transfer_runs.cancel(id);
+    state.jobs.transfer_runs.cancel(id);
 }
 
 #[cfg(test)]

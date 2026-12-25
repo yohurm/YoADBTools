@@ -54,6 +54,9 @@ import type {
   ClipboardSnapshot,
   ClipboardPasteRequest,
   ClipboardPasteTicket,
+  PreviewDescriptor,
+  PreviewRequest,
+  PreviewTicket,
 } from "./types";
 
 // ===== device =====
@@ -128,6 +131,21 @@ export const filesRename = (req: RenameRequest) => invoke<void>("files.rename", 
 
 export const filesDragOut = (req: DragOutRequest) => invoke<void>("files.dragOut", { req });
 
+export const filesPreviewOpen = (req: PreviewRequest) =>
+  invoke<PreviewTicket>("files.preview.open", { req });
+
+export const filesPreviewGet = (id: number) =>
+  invoke<PreviewDescriptor>("files.preview.get", { id });
+
+export const filesPreviewCancel = (id: number) =>
+  invoke<void>("files.preview.cancel", { id });
+
+export const filesPreviewOpenExternal = (id: number) =>
+  invoke<void>("files.preview.openExternal", { id });
+
+export const filesPreviewClear = (id: number) =>
+  invoke<void>("files.preview.clear", { id });
+
 // ===== clipboard（ADR-v6-051）=====
 
 export const clipboardWrite = (req: ClipboardWriteRequest) =>
@@ -158,6 +176,8 @@ export const logClearDevice = (serial: string) =>
 export const logRange = (req: LogRangeRequest) => invoke<ArrayBuffer>("log.range", { req });
 
 /** core 侧过滤分页（ADR-v6-050）。 */
+export const logFreeze = (serial: string) => invoke<number | null>("log.freeze", { serial });
+export const logRelease = (snapshotId: number) => invoke<void>("log.release", { snapshotId });
 export const logQuery = (req: LogQueryRequest) => invoke<LogQueryPage>("log.query", { req });
 
 

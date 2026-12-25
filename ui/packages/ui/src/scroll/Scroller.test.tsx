@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "@solidjs/testing-library";
 
 import { YoScroller, type YoScrollerHandle } from "./Scroller";
@@ -321,4 +322,47 @@ describe("滚轴过渡结束", () => {
     expect(times("export function forwardThumbEnd")).toBe(0);
     expect(times("onTransitionEnd={forwardThumbEnd}")).toBe(2);
   });
+});
+
+it("声明内容连续增长时沿用视口测量，尺寸通知和显式同步才重新测量", () => {
+  let resize = () => {};
+  let observations = 0;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() { observations++; }
+    disconnect() {}
+  });
+  try {
+    const [size, setSize] = createSignal(400);
+    let api!: YoScrollerHandle;
+    const { container } = render(() => (
+      <YoScroller extent={() => ({ block: size() })} handle={(ref) => { api = ref; }}>
+        <p>日志</p>
+      </YoScroller>
+    ));
+    const view = container.querySelector(".yohu-scroller__view")!;
+    let reads = 0;
+    let height = 100;
+    Object.defineProperty(view, "clientHeight", { get() { reads++; return height; } });
+    Object.defineProperty(view, "clientWidth", { value: 300 });
+    api.sync();
+    const initial = reads;
+    const observed = observations;
+    for (let i = 1; i <= 100; i++) {
+      setSize(400 + i);
+      api.scrollToEnd();
+      expect(api.offset()).toBe(300 + i);
+    }
+    expect(reads).toBe(initial);
+    expect(observations).toBe(observed);
+    height = 160;
+    resize();
+    api.scrollToEnd();
+    expect(api.offset()).toBe(340);
+    height = 180;
+    api.sync();
+    expect(api.offset()).toBe(320);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

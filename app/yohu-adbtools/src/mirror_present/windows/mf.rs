@@ -24,9 +24,9 @@ use windows::Win32::Media::MediaFoundation::{
     MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
     MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES,
     MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT,
-    MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE,
-    MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
-    MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE, MF_SA_D3D_AWARE,
+    MF_E_BUFFERTOOSMALL, MF_E_NOTACCEPTING, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+    MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX, MF_SA_D3D11_AWARE, MF_SA_D3D_AWARE,
     MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
@@ -241,14 +241,13 @@ impl MfDecoder {
     }
 
     fn process_output(&mut self) -> Result<Option<DecodedPicture>, String> {
+        let packed_size = packed_nv12_len(self.width, self.height) as u32;
+        let mut resize_attempts = 0;
         loop {
             let sample = if self.provides_samples {
                 None
             } else {
-                Some(alloc_sample(
-                    self.output_size
-                        .max(packed_nv12_len(self.width, self.height) as u32),
-                )?)
+                Some(alloc_sample(self.output_size.max(packed_size))?)
             };
             let mut buffers = [MFT_OUTPUT_DATA_BUFFER {
                 dwStreamID: 0,
@@ -279,6 +278,22 @@ impl MfDecoder {
                         self.width = w.max(2) & !1;
                         self.height = h.max(2) & !1;
                     }
+                    continue;
+                }
+                Err(e) if e.code() == MF_E_BUFFERTOOSMALL && !self.provides_samples => {
+                    const MAX_RESIZE_ATTEMPTS: u8 = 3;
+                    if resize_attempts >= MAX_RESIZE_ATTEMPTS {
+                        return Err(format!(
+                            "ProcessOutput: output buffer is still too small after {MAX_RESIZE_ATTEMPTS} retries: {e}"
+                        ));
+                    }
+                    let current = self.output_size.max(packed_size);
+                    let next = current.saturating_mul(2);
+                    if next <= current {
+                        return Err(format!("ProcessOutput: output buffer size overflow: {e}"));
+                    }
+                    self.output_size = next;
+                    resize_attempts += 1;
                     continue;
                 }
                 Err(e) => return Err(format!("ProcessOutput: {e}")),

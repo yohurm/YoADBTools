@@ -211,7 +211,9 @@ mod tests {
         let ls_at = script.find("ls -lla").expect("ls");
         let after = &script[ls_at..];
         let status_at = after.find("ls_status=$?").expect("ls status");
-        let exit_at = after.find("exit \"$ls_status\"").expect("propagate ls status");
+        let exit_at = after
+            .find("exit \"$ls_status\"")
+            .expect("propagate ls status");
         assert!(status_at < exit_at);
         assert!(script.contains(MARK_FAIL));
     }

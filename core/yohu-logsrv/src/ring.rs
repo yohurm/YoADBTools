@@ -12,7 +12,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use yohu_protocol::{LogFilter, LogLine};
+use yohu_domain::log_filter::LogMatcher;
+#[cfg(test)]
+use yohu_protocol::LogFilter;
+use yohu_protocol::{LogLine, LogQueryDirection, LogQueryPage, LogQueryRequest};
 
 /// 环内一行。Tag 驻留，消息/时间戳用 `Arc<str>`：快照克隆只做原子自增，正文不复制。
 #[derive(Clone)]
@@ -273,7 +276,12 @@ impl RingBuffer {
     /// `through` 是**内部**快照上界（导出先取一次 [`RingBuffer::last_seq`]，窗口登记取
     /// [`RingBuffer`] 的 `through` 取 `last_seq` 的前一位，不是 wire 字段：扫到 `through` 即止，
     /// 导出内容因此不随扫描期间的写入速率变化。
-    pub(crate) fn for_each_from(&self, from_seq: u64, through: u64, mut visit: impl FnMut(&LogLine)) {
+    pub(crate) fn for_each_from(
+        &self,
+        from_seq: u64,
+        through: u64,
+        mut visit: impl FnMut(&LogLine),
+    ) {
         let mut cursor = from_seq;
         loop {
             let chunk: Vec<LogLine> = {
@@ -378,39 +386,64 @@ impl RingBuffer {
         State::encode_rows(&self.snapshot_stored(from_seq, limit))
     }
 
-    /// 环边界：`(first_seq, last_seq)`；空环为 `(0, 0)`。
-    pub(crate) fn bounds(&self) -> (u64, u64) {
-        let state = self.lock_state();
-        let first = state.buf.front().map(|l| l.seq).unwrap_or(0);
-        (first, state.next_seq.saturating_sub(1))
+    /// 一次锁定冻结序号区间，正文、Tag 和时间戳继续共享 Arc。
+    /// 归档不对外暴露写入口，不需要复制驻留池。
+    pub(crate) fn freeze(&self) -> Option<Self> {
+        let source = self.lock_state();
+        if source.buf.is_empty() {
+            return None;
+        }
+        Some(Self {
+            inner: Mutex::new(State {
+                buf: source.buf.clone(),
+                capacity: source.buf.len(),
+                next_seq: source.next_seq,
+                tags: HashMap::new(),
+            }),
+        })
     }
 
-    /// core 侧过滤分页（ADR-v6-050）：在环上按 `log_filter_matches` 过滤，
-    /// `forward` 取最早 `limit` 条命中，`backward` 取最晚 `limit` 条命中（结果升序）。
-    /// 返回 `(lines, has_more)`。
-    pub(crate) fn query_filtered(
-        &self,
-        filter: &LogFilter,
-        from_seq: u64,
-        to_seq: u64,
-        limit: usize,
-        backward: bool,
-    ) -> (Vec<LogLine>, bool) {
-        if limit == 0 {
-            return (Vec::new(), false);
-        }
-        let (_, last) = self.bounds();
-        if backward {
-            // backward：from_seq 是上界，to_seq 是下界。
-            self.query_backward(filter, from_seq.min(last), to_seq, limit)
+    /// 两个方向共用同一个包含端点的区间，水位与空环标记取自同一次观测。
+    pub(crate) fn page(&self, req: LogQueryRequest) -> LogQueryPage {
+        let (first, last, empty) = {
+            let state = self.lock_state();
+            (
+                state.buf.front().map_or(0, |line| line.seq),
+                state.next_seq.saturating_sub(1),
+                state.buf.is_empty(),
+            )
+        };
+        let backward = req.direction == LogQueryDirection::Backward;
+        let (lo, hi) = if backward {
+            (req.to_seq, req.from_seq)
         } else {
-            self.query_forward(filter, from_seq, to_seq.min(last), limit)
+            (req.from_seq, req.to_seq)
+        };
+        let lo = lo.max(first);
+        let hi = hi.min(last);
+        let (lines, has_more) = if empty || hi < lo || req.limit == 0 {
+            (Vec::new(), false)
+        } else {
+            let matcher = LogMatcher::new(&req.filter);
+            if backward {
+                self.query_backward(&matcher, hi, lo, req.limit as usize)
+            } else {
+                self.query_forward(&matcher, lo, hi, req.limit as usize)
+            }
+        };
+        LogQueryPage {
+            serial: req.serial,
+            lines,
+            has_more,
+            ring_empty: empty,
+            ring_first_seq: first,
+            ring_last_seq: last,
         }
     }
 
     fn query_forward(
         &self,
-        filter: &LogFilter,
+        matcher: &LogMatcher<'_>,
         from_seq: u64,
         hi: u64,
         limit: usize,
@@ -420,7 +453,11 @@ impl RingBuffer {
         let mut cursor = from_seq;
         let mut has_more = false;
         'outer: loop {
-            let chunk = self.snapshot_stored(cursor, SNAPSHOT_CHUNK);
+            let count = hi
+                .saturating_sub(cursor)
+                .saturating_add(1)
+                .min(SNAPSHOT_CHUNK as u64);
+            let chunk = self.snapshot_stored(cursor, count as usize);
             if chunk.is_empty() {
                 break;
             }
@@ -428,19 +465,21 @@ impl RingBuffer {
                 if line.seq > hi {
                     break 'outer;
                 }
-                let wire = State::to_wire(line);
-                if yohu_domain::log_filter_matches(filter, &wire) {
+                if matcher.matches(line.pid, line.level, &line.tag, &line.msg) {
                     if out.len() == limit {
                         has_more = true;
                         break 'outer;
                     }
-                    out.push(wire);
+                    out.push(State::to_wire(line));
                 }
             }
             if chunk.len() < SNAPSHOT_CHUNK {
                 break;
             }
-            let next = chunk.last().map(|l| l.seq.saturating_add(1)).unwrap_or(cursor);
+            let next = chunk
+                .last()
+                .map(|l| l.seq.saturating_add(1))
+                .unwrap_or(cursor);
             if next <= cursor || next > hi {
                 break;
             }
@@ -451,7 +490,7 @@ impl RingBuffer {
 
     fn query_backward(
         &self,
-        filter: &LogFilter,
+        matcher: &LogMatcher<'_>,
         start: u64,
         lo: u64,
         limit: usize,
@@ -473,7 +512,12 @@ impl RingBuffer {
                     break;
                 }
                 let end_idx = (end_excl - front) as usize;
-                let begin_idx = end_idx.saturating_sub(SNAPSHOT_CHUNK);
+                let begin_idx = end_idx
+                    .saturating_sub(SNAPSHOT_CHUNK)
+                    .max(lo.saturating_sub(front) as usize);
+                if begin_idx >= end_idx {
+                    break;
+                }
                 (
                     front + begin_idx as u64,
                     state.buf.range(begin_idx..end_idx).cloned().collect(),
@@ -486,13 +530,12 @@ impl RingBuffer {
                 if line.seq < lo {
                     break 'outer;
                 }
-                let wire = State::to_wire(line);
-                if yohu_domain::log_filter_matches(filter, &wire) {
+                if matcher.matches(line.pid, line.level, &line.tag, &line.msg) {
                     if out.len() == limit {
                         has_more = true;
                         break 'outer;
                     }
-                    out.push(wire);
+                    out.push(State::to_wire(line));
                 }
             }
             if chunk.len() < SNAPSHOT_CHUNK {
@@ -517,6 +560,7 @@ impl RingBuffer {
         self.lock_state().buf.len()
     }
 
+    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.lock_state().buf.is_empty()
     }
@@ -611,21 +655,38 @@ mod tests {
             levels: vec!['E'],
             ..Default::default()
         };
-        let (fwd, more) = ring.query_filtered(&filter, 0, 9, 2, false);
-        assert_eq!(fwd.iter().map(|l| l.seq).collect::<Vec<_>>(), vec![1, 3]);
-        assert!(more, "forward 还有更多命中");
-        let (fwd2, _) = ring.query_filtered(&filter, 4, 9, 2, false);
-        assert_eq!(fwd2.iter().map(|l| l.seq).collect::<Vec<_>>(), vec![5, 7]);
-        let (bwd, more_b) = ring.query_filtered(&filter, 9, 0, 2, true);
-        assert_eq!(bwd.iter().map(|l| l.seq).collect::<Vec<_>>(), vec![7, 9]);
-        assert!(more_b, "backward 还有更多命中");
-        assert_eq!(ring.bounds(), (0, 9));
-
-        // 异常大的 IPC limit 不得按请求值预分配，也应按环内实际行数返回。
-        let (all, more_all) =
-            ring.query_filtered(&LogFilter::default(), 0, u64::MAX, usize::MAX, false);
-        assert_eq!(all.len(), 10);
-        assert!(!more_all);
+        let query = |from_seq, to_seq, limit, direction| {
+            ring.page(LogQueryRequest {
+                serial: "S1".into(),
+                snapshot_id: None,
+                filter: filter.clone(),
+                from_seq,
+                to_seq,
+                limit,
+                direction,
+            })
+        };
+        let fwd = query(0, 9, 2, LogQueryDirection::Forward);
+        assert_eq!(
+            fwd.lines.iter().map(|l| l.seq).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        assert!(fwd.has_more);
+        let next = query(4, 9, 2, LogQueryDirection::Forward);
+        assert_eq!(
+            next.lines.iter().map(|l| l.seq).collect::<Vec<_>>(),
+            vec![5, 7]
+        );
+        let bwd = query(9, 0, 2, LogQueryDirection::Backward);
+        assert_eq!(
+            bwd.lines.iter().map(|l| l.seq).collect::<Vec<_>>(),
+            vec![7, 9]
+        );
+        assert!(bwd.has_more);
+        assert_eq!((bwd.ring_first_seq, bwd.ring_last_seq), (0, 9));
+        let all = query(0, u64::MAX, u32::MAX, LogQueryDirection::Forward);
+        assert_eq!(all.lines.len(), 5);
+        assert!(!all.has_more);
     }
 
     #[test]
@@ -658,7 +719,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "性能基准：cargo test -p yohu-logsrv perf_ --release -- --ignored --nocapture"]
     fn perf_snapshot_tail_is_o_limit() {
         let ring = RingBuffer::new(100_000);
         for i in 0..100_000u32 {
@@ -688,7 +748,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "性能基准：cargo test -p yohu-logsrv perf_ --release -- --ignored --nocapture"]
     fn perf_encode_100k_columnar() {
         let ring = RingBuffer::new(100_000);
         for i in 0..100_000u32 {
@@ -710,10 +769,8 @@ mod tests {
         assert!(!bytes.is_empty());
     }
 
-    /// 生成跨语言契约 fixture：`cargo test -p yohu-logsrv write_log_range_fixture -- --ignored`
-    /// 写入 `ui/packages/api/testdata/log-range.bin`，由 `log-range.test.ts` 解码校验。
+    /// 校验跨语言契约 fixture。二进制产物由 UI 契约测试共同消费。
     #[test]
-    #[ignore = "生成 fixture 用，手动运行一次并提交产物"]
     fn write_log_range_fixture() {
         let ring = RingBuffer::new(10);
         ring.push(LogLine {
@@ -737,12 +794,12 @@ mod tests {
             msg: "world".into(),
         });
         let bytes = ring.encode_range(0, 10);
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../ui/packages/api/testdata/log-range.bin"
+        let expected = include_bytes!("../../../ui/packages/api/testdata/log-range.bin");
+        assert_eq!(
+            bytes.as_slice(),
+            expected,
+            "跨语言 log range fixture 已漂移"
         );
-        std::fs::create_dir_all(std::path::Path::new(path).parent().unwrap()).unwrap();
-        std::fs::write(path, &bytes).unwrap();
     }
 
     #[test]
@@ -812,7 +869,11 @@ mod tests {
                 }
             }
         });
-        assert_eq!(seen, (0..=9).collect::<Vec<u64>>(), "上界之后的行不得进入快照");
+        assert_eq!(
+            seen,
+            (0..=9).collect::<Vec<u64>>(),
+            "上界之后的行不得进入快照"
+        );
 
         // 新的一次遍历（重新取 through）能看到全部
         let mut all = Vec::new();

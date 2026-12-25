@@ -1,16 +1,4 @@
-/**
- * 采集编排：IPC 启停、世代对账、每设备一路流的引用计数、会话关闭收口。
- * 只调用 device-projection（世代/溢出/索引写）与 viewport-page（取页）；不碰 DOM 生命周期、不碰事件订阅。
- * 闸门按 serial，禁止跨设备互等；start 每次 await 后用 sessionId 重定位。
- *
- * **采集相唯一写方**：`starting` / `capturing` 只在这里写。
- * - `confirmStart` 成功 → live（capturing=true, starting=false）
- * - `stopCapture` / `stopWindowsOn` → stopped（capturing=false, starting=false）
- * follow-state 只写 `following` / `frozenThroughSeq` / `fromSeq`，不写采集相。
- *
- * **世代唯一决策**：所有 status / start 结果的世代写入都走 `raiseDeviceGen`（只升不减），
- * 事件对账走 `applyCaptureEvent`；禁止「与起点 gen 比较」或无条件写。
- */
+/** 按设备串行启停。采集状态只在这里切换，文档和异步读取归会话阅读器。 */
 
 import type { SetStoreFunction } from "solid-js/store";
 import {
@@ -36,7 +24,6 @@ import type { LogSessionState, LogUiState } from "./log-model";
 import { captureStarted } from "./panel";
 import { sessionCaptureIsLive } from "./session-chrome";
 import { sessionAt, sessionById, sessionIndex, sessionMissing } from "./session-lifecycle";
-import type { ViewportPageApi } from "./viewport-page";
 import type { WorkspaceApi } from "./workspace";
 
 /** status 对账上限。超过即视为「未确认」，清掉 `starting` 让按钮可再点。 */
@@ -75,7 +62,6 @@ export type CaptureOrchestratorApi = {
 
 export type CaptureOrchestratorDeps = {
   workspace: WorkspaceApi;
-  viewport: ViewportPageApi;
 };
 
 export function createCaptureOrchestrator(
@@ -84,19 +70,15 @@ export function createCaptureOrchestrator(
   deps: CaptureOrchestratorDeps,
 ): CaptureOrchestratorApi {
   const workspace = deps.workspace;
-  const viewport = deps.viewport;
+  const { reader } = workspace;
   const gates = new Map<string, Promise<void>>();
 
   function runExclusive(serial: string, fn: () => Promise<void>): Promise<void> {
     const prev = gates.get(serial) ?? Promise.resolve();
     const run = prev.then(fn, fn);
-    gates.set(
-      serial,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
+    gates.set(serial, run);
+    const release = () => { if (gates.get(serial) === run) gates.delete(serial); };
+    void run.then(release, release);
     return run;
   }
 
@@ -154,7 +136,7 @@ export function createCaptureOrchestrator(
     state.sessions.forEach((session) => {
       if (!sessionHoldsSerial(session, device)) return;
       const idx = sessionIndex(state, session.id);
-      workspace.unsubscribeSession(session.id);
+      void reader.stop(session.id);
       if (!sessionMissing(idx)) markStopped(idx);
     });
   }
@@ -200,10 +182,9 @@ export function createCaptureOrchestrator(
     if (!heldSession(sessionId, device)) return;
     raiseDeviceGen(state, setState, device, status.generation);
     if (!status.capturing) return;
-    workspace.attachWindow(sessionId, device, resumeWindow);
     const idx = sessionIndex(state, sessionId);
     if (!sessionMissing(idx)) markLive(idx);
-    await viewport.loadPage(sessionId);
+    await reader.open(sessionId, resumeWindow);
   }
 
   async function startCapture(): Promise<void> {
@@ -225,7 +206,7 @@ export function createCaptureOrchestrator(
       try {
         await refreshProcesses(current);
         if (!heldSession(sessionId, current)) return;
-        const resumeWindow = captureStarted(state.sessions[sessionIndex(state, sessionId)]!.fromSeq);
+        let resumeWindow = captureStarted(state.sessions[sessionIndex(state, sessionId)]!.fromSeq);
         if (foreignHoldCount(state.sessions, current, sessionId) === 0) {
           opened = true;
           const result = await logCaptureStart(current);
@@ -241,7 +222,7 @@ export function createCaptureOrchestrator(
           raiseDeviceGen(state, setState, current, result.generation);
           if (!result.adopted) {
             setOverflowed(state, setState, current, false);
-            workspace.flushPanel(sessionId);
+            resumeWindow = false;
           }
         }
         if (!heldSession(sessionId, current)) return;
@@ -268,10 +249,10 @@ export function createCaptureOrchestrator(
     if (!current || !session) return;
     const sessionId = session.id;
     const shouldStop = sessionHolds(session) && foreignHoldCount(state.sessions, current, sessionId) === 0;
-    // 先退订本窗（去 hold），再决定是否停设备流；只退订一次。
-    workspace.unsubscribeSession(sessionId);
+    // 退订和排队之间不能 await，快速 Stop → Start 必须按点击顺序执行。
+    const interrupt = shouldStop ? logCaptureStop(current) : undefined;
+    const archive = reader.stop(sessionId, interrupt);
     markStoppedById(sessionId);
-    const interrupt = shouldStop ? logCaptureStop(current) : Promise.resolve();
     if (shouldStop) {
       logCaptureStopped(current);
     } else {
@@ -281,8 +262,8 @@ export function createCaptureOrchestrator(
       });
     }
     return runExclusive(current, async () => {
+      await Promise.all([interrupt, archive]);
       if (!shouldStop) return;
-      await interrupt;
       try {
         const status = await logCaptureStatus(current);
         if (status.capturing) return;
@@ -305,14 +286,14 @@ export function createCaptureOrchestrator(
   function closeSession(id: number): void {
     const session = sessionById(state, id);
     const hadHold = session ? sessionHolds(session) : false;
-    viewport.forgetSession(id);
+    reader.forget(id);
     workspace.closeSession(id);
     releaseDeviceIfIdle(session?.serial ?? null, hadHold);
   }
 
   function closeOthers(id: number): void {
     const closed = state.sessions.filter((s) => s.id !== id);
-    for (const session of closed) viewport.forgetSession(session.id);
+    for (const session of closed) reader.forget(session.id);
     workspace.closeOthers(id);
     const devices = new Set(heldBoundSerials(closed));
     for (const device of devices) {

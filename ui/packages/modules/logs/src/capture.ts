@@ -1,10 +1,4 @@
-/**
- * 采集客户端装配：把页拉取（viewport-page）、启停编排（capture-orchestrator）与事件订阅（capture-subscriptions）
- * 拼成 `CaptureApi`，并暴露窗口命令（bind/clear/export/refresh/跟滚）。
- * 禁止在此 import DOM、window、document；窗口可见性由 View 调 `resumeVisible`。
- * 引用只认 hold（capturing || starting）；扇出只认 capturing；切焦点不停其他设备。
- * `bufferCapacity` 唯一写入口是 `setBufferCapacity`（settings/changed 订阅驱动）。
- */
+/** 采集装配。读取和滚动全部委托给会话阅读器。 */
 
 import type { SetStoreFunction } from "solid-js/store";
 import {
@@ -18,9 +12,8 @@ import { createCaptureOrchestrator, logCaptureStatusFailed } from "./capture-orc
 import { createCaptureSubscriptions } from "./capture-subscriptions";
 import { raiseDeviceGen } from "./device-projection";
 import { sessionWire, toSessionFilter } from "./filter";
+import { isHistory } from "./stream/reading";
 import { sessionById } from "./session-lifecycle";
-import { sessionCaptureIsLive } from "./session-chrome";
-import { createViewportPage } from "./viewport-page";
 import { sessionHasCapture, type LogUiState, type WorkspaceApi } from "./workspace";
 
 export type CaptureApi = {
@@ -57,30 +50,18 @@ export function createCapture(
 ): CaptureApi {
   let bindGen = 0;
 
-  const viewport = createViewportPage(state, {
-    resetRingCursor: (id) => workspace.resetRingCursor(id),
-    setLastSeen: (id, seq) => workspace.setLastSeen(id, seq),
-    appendRingLines: (id, lines, force) => workspace.appendRingLines(id, lines, force),
-    prependWindow: (id, lines) => workspace.prependWindow(id, lines),
-    firstSeqOf: (id) => workspace.firstSeqOf(id),
-    lastSeqOf: (id) => workspace.lastSeqOf(id),
-    narrowVisible: (id) => workspace.narrowVisible(id),
-  });
-  workspace.setPageRequest(viewport.loadPage);
-  workspace.setCatchUpRequest(viewport.catchUp);
-
-  const orchestrator = createCaptureOrchestrator(state, setState, { workspace, viewport });
+  const { reader } = workspace;
+  const orchestrator = createCaptureOrchestrator(state, setState, { workspace });
 
   function setBufferCapacity(capacity: number): void {
     const next = Math.max(1, capacity);
     if (next === state.bufferCapacity) return;
     setState("bufferCapacity", next);
-    workspace.trimPanels();
+    reader.resize();
   }
 
   const subscriptions = createCaptureSubscriptions(state, setState, {
     workspace,
-    viewport,
     orchestrator,
     setBufferCapacity,
   });
@@ -105,41 +86,33 @@ export function createCapture(
   }
 
   async function clearVisible(id: number): Promise<void> {
-    workspace.discardView(id);
+    reader.clear(id);
   }
 
   async function clearDevice(): Promise<void> {
     const session = sessionById(state, state.activeSessionId);
     const current = session?.serial ?? state.serial;
     if (!current) return;
-    // 清环会让所有在途页响应失去语义。先使其失效，再清面板和游标，
-    // 防止旧 query 返回后把清空前的行重新投影回来。
-    for (const item of state.sessions) {
-      if (item.serial === current) viewport.invalidateSession(item.id);
-    }
+    // 仅在设备确认成功后让全部在途读取、旧游标及快照同时失效。
     await logClearDevice(current);
-    workspace.flushDevicePanels(current);
-    workspace.resetAfterDeviceClear(current);
+    for (const item of state.sessions) {
+      if (item.serial === current) reader.clear(item.id, true);
+    }
   }
 
   async function exportSession(id: number | null, path?: string): Promise<ExportResult | null> {
     const session = sessionById(state, id);
     if (!sessionHasCapture(session)) return null;
+    const snapshot = isHistory(session.mode) ? await reader.snapshot(session.id) : undefined;
+    if (isHistory(session.mode) && snapshot == null) throw new Error("当前仅保留本地阅读页，可选中日志后复制");
     return logExport({
+      ...(snapshot != null ? { snapshot_id: snapshot } : {}),
       serial: session.serial,
       from_seq: session.fromSeq,
       // `pidSet` 在 toSessionFilter 里算一次，wire 侧复用同一份。
       filter: sessionWire(toSessionFilter(session)),
       path,
     });
-  }
-
-  /** 页面重新可见/聚焦：把每个仍在采的窗口按 keep 追到尾部（可见性判断在 View 层）。 */
-  function catchUpAll(): void {
-    for (const session of state.sessions) {
-      if (!sessionCaptureIsLive(session)) continue;
-      void viewport.catchUp(session.id);
-    }
   }
 
   return {
@@ -154,15 +127,13 @@ export function createCapture(
     exportSession,
     closeSession: orchestrator.closeSession,
     closeOthers: orchestrator.closeOthers,
-    resumeFollow: (id: number): Promise<void> => workspace.resumeFollow(id),
-    detachFollow: (id: number): void => {
-      workspace.detachFollow(id);
-    },
-    resumeVisible: catchUpAll,
-    loadOlder: (id: number): Promise<void> => viewport.loadOlder(id),
-    loadNewer: (id: number): Promise<void> => viewport.loadNewer(id),
+    resumeFollow: reader.follow,
+    detachFollow: reader.detach,
+    resumeVisible: reader.resumeVisible,
+    loadOlder: reader.loadOlder,
+    loadNewer: reader.loadNewer,
     serial,
     commandSerialOf: orchestrator.commandSerialOf,
-    dispose: subscriptions.dispose,
+    dispose: () => { subscriptions.dispose(); reader.dispose(); }
   };
 }

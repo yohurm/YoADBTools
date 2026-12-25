@@ -136,48 +136,52 @@ pub fn parse_tag_filter_needles(spec: &str) -> (Vec<&str>, Option<&str>) {
     }
 }
 
-/// 空针不限；已提交针精确命中，正在输入的草稿针前缀命中。
-fn tag_allowed(line_tag: &str, spec: &str) -> bool {
-    let (committed, draft) = parse_tag_filter_needles(spec);
-    if committed.is_empty() && draft.is_none() {
-        return true;
-    }
-    if committed
-        .into_iter()
-        .any(|needle| equals_ascii_ignore_case(line_tag, needle))
-    {
-        return true;
-    }
-    if let Some(prefix) = draft {
-        if starts_with_ascii_ignore_case(line_tag, prefix) {
-            return true;
-        }
-    }
-    false
+/// 每次查询预处理一次过滤条件。扫描未命中的行时无需创建 wire 字符串。
+pub struct LogMatcher<'a> {
+    filter: &'a LogFilter,
+    tags: Vec<&'a str>,
+    prefix: Option<&'a str>,
 }
 
-/// 单行匹配。`Package { pids: [] }` 不命中任何行。
-/// 级别：`levels` 空则不限；非空则精确属于该集合（不是最低含以上）。
-/// Tag：多针 OR；关键字仍是整段包含。
+impl<'a> LogMatcher<'a> {
+    pub fn new(filter: &'a LogFilter) -> Self {
+        let (tags, prefix) = parse_tag_filter_needles(filter.tag_contains.as_deref().unwrap_or(""));
+        Self {
+            filter,
+            tags,
+            prefix,
+        }
+    }
+
+    pub fn matches(&self, pid: u32, level: char, tag: &str, msg: &str) -> bool {
+        if !level_in_set(&self.filter.levels, level) {
+            return false;
+        }
+        match &self.filter.scope {
+            LogScope::Pid { pid: wanted } if pid != *wanted => return false,
+            LogScope::Package { pids } if !pids.contains(&pid) => return false,
+            _ => {}
+        }
+        let tag_matches = (self.tags.is_empty() && self.prefix.is_none())
+            || self
+                .tags
+                .iter()
+                .any(|needle| equals_ascii_ignore_case(tag, needle))
+            || self
+                .prefix
+                .is_some_and(|prefix| starts_with_ascii_ignore_case(tag, prefix));
+        tag_matches
+            && self
+                .filter
+                .message_contains
+                .as_deref()
+                .is_none_or(|needle| contains_ascii_ignore_case(msg, needle))
+    }
+}
+
+/// 单行匹配和分页查询使用相同的匹配规则。
 pub fn log_filter_matches(filter: &LogFilter, line: &LogLine) -> bool {
-    if !level_in_set(&filter.levels, line.level) {
-        return false;
-    }
-    if let Some(tag) = &filter.tag_contains {
-        if !tag_allowed(&line.tag, tag) {
-            return false;
-        }
-    }
-    if let Some(msg) = &filter.message_contains {
-        if !contains_ascii_ignore_case(&line.msg, msg) {
-            return false;
-        }
-    }
-    match &filter.scope {
-        LogScope::All => true,
-        LogScope::Pid { pid } => line.pid == *pid,
-        LogScope::Package { pids } => pids.contains(&line.pid),
-    }
+    LogMatcher::new(filter).matches(line.pid, line.level, &line.tag, &line.msg)
 }
 
 #[cfg(test)]

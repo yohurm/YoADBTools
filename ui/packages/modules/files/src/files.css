@@ -24,37 +24,25 @@
   cursor: default;
 }
 
-/* ===== 主体：圆角分区（清单 | 预览） ===== */
-
-/* 舞台只排行向占位。列宽插值归 YoCollapse inline 轴，页栅不自持过渡。 */
-.yohu-files__stage {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-}
-
-.yohu-files__preview-slot {
-  display: flex;
-  flex: 0 0 auto;
-}
-
-/* 坞锁宽：槽收窄时窗格不跟着变窄，从分隔线一侧被裁，不折行压扁。 */
+/* 主体由 YoSplitView 负责三轨几何，模块只负责窗格内容。 */
 .yohu-files__preview-dock {
   display: flex;
   flex-direction: column;
-  flex: 0 0 auto;
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   box-sizing: border-box;
-  width: calc(var(--yohu-layout-page-gap) + var(--yohu-layout-preview));
-  padding-left: var(--yohu-layout-page-gap);
 }
-
 .yohu-files__explorer {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 1 0%;
+  width: 100%;
   min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
 }
 
 .yohu-files__cols {
@@ -70,9 +58,11 @@
 
 .yohu-files__table-list {
   position: relative;
-  flex: 1;
+  flex: 1 1 0%;
   min-height: 0;
+  min-width: 0;
   overflow: hidden;
+  contain: size layout;
 }
 
 .yohu-files__a11y-status {
@@ -123,15 +113,117 @@
 .yohu-files__preview-body {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   gap: var(--yohu-space-sm);
   padding: var(--yohu-space-md);
 }
 
+.yohu-files__preview-pane {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.yohu-files__preview-info {
+  --yohu-scroll-flex: 0 1 auto;
+  --yohu-scroll-max-block: 50%;
+}
+
+.yohu-files__preview-dialog {
+  --preview-code-font: var(--yohu-font-body);
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.yohu-files__preview-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--yohu-space-md);
+  min-width: 0;
+  padding: var(--yohu-space-sm) var(--yohu-space-md);
+  background: var(--yohu-surface-2);
+  border-radius: var(--yohu-radius-sm);
+}
+
+.yohu-files__preview-summary-copy {
+  min-width: 0;
+}
+
 .yohu-files__preview-name {
   font-weight: var(--yohu-font-weight-semibold);
-  text-align: center;
   word-break: break-all;
+}
+
+.yohu-files__preview-summary-type {
+  margin-top: var(--yohu-space-2xs);
+  color: var(--yohu-fg-2);
+  font-size: var(--yohu-font-caption);
+}
+
+.yohu-files__preview-content {
+  width: 100%;
+  min-width: 0;
+  margin-top: var(--yohu-space-sm);
+}
+
+.yohu-files__preview-rendered {
+  display: flex;
+  flex-direction: column;
+  gap: var(--yohu-space-sm);
+}
+
+.yohu-files__preview-status,
+.yohu-files__preview-kind {
+  color: var(--yohu-fg-2);
+  font-size: var(--yohu-font-caption);
+}
+
+.yohu-files__preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--yohu-space-xs);
+}
+
+.yohu-files__preview-fallback,
+.yohu-files__preview-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--yohu-space-sm);
+  padding: var(--yohu-space-md);
+  background: var(--yohu-surface-2);
+  border-radius: var(--yohu-radius-sm);
+}
+
+.yohu-files__preview-progress {
+  width: 100%;
+  margin-top: var(--yohu-space-xs);
+}
+
+.yohu-files__preview-rendered[data-preview-kind="text"] {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  padding: 0 var(--yohu-space-md) var(--yohu-space-md);
+}
+
+.yohu-files__preview-image,
+.yohu-files__preview-video {
+  display: block;
+  width: 100%;
+  max-height: 28rem;
+  object-fit: contain;
+  margin-top: var(--yohu-space-xs);
+  background: var(--yohu-surface-2);
+}
+
+.yohu-files__preview-audio {
+  width: 100%;
+  margin-top: var(--yohu-space-xs);
 }
 
 .yohu-files__confirm {
@@ -175,4 +267,3 @@
   color: var(--yohu-error);
   font-size: var(--yohu-font-caption);
 }
-

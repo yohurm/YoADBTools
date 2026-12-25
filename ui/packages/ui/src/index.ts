@@ -233,6 +233,8 @@ export {
 
 export { YoColResizer } from "./grid/ColResizer";
 export type { YoColResizerProps } from "./grid/ColResizer";
+export { YoSplitView } from "./grid/SplitView";
+export type { YoSplitViewProps, YoSplitSide } from "./grid/SplitView";
 
 export { YoColHeader } from "./grid/ColHeader";
 export type { YoColHeaderProps, YoColHeaderAlign, YoColHeaderSort } from "./grid/ColHeader";

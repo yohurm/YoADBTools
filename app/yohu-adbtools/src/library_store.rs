@@ -34,13 +34,17 @@ pub enum LibraryStoreError {
 pub(crate) fn lock_library(
     state: &AppState,
 ) -> std::sync::MutexGuard<'_, yohu_domain::CommandLibrary> {
-    state.library.lock().expect("library lock poisoned")
+    state
+        .services
+        .library
+        .lock()
+        .expect("library lock poisoned")
 }
 
 /// 加载命令库并写入内存：缺失 → 默认库；当前 schema → `from_dto`；
 /// 其它 schema_version 或解析/校验失败 → 备份后写默认库。
 pub fn load(state: &AppState) -> Result<CommandLibraryDto, LibraryStoreError> {
-    let library = load_or_default(&state.paths.library_file())?;
+    let library = load_or_default(&state.services.paths.library_file())?;
     *lock_library(state) = library.clone();
     Ok(library.to_dto())
 }
@@ -48,7 +52,7 @@ pub fn load(state: &AppState) -> Result<CommandLibraryDto, LibraryStoreError> {
 /// `from_dto` 后全量原子提交，并写入内存库。取消零污染由 UI 深拷贝保证。
 pub fn save(state: &AppState, dto: CommandLibraryDto) -> Result<(), LibraryStoreError> {
     let library = CommandLibrary::from_dto(&dto)?;
-    persist(&state.paths.library_file(), &library)?;
+    persist(&state.services.paths.library_file(), &library)?;
     *lock_library(state) = library;
     Ok(())
 }
@@ -68,7 +72,7 @@ pub fn apply(
 ) -> Result<CommandLibraryDto, LibraryStoreError> {
     let current = lock_library(state).clone();
     let next = merge_import(&current, paths, entry_ids)?;
-    persist(&state.paths.library_file(), &next)?;
+    persist(&state.services.paths.library_file(), &next)?;
     *lock_library(state) = next.clone();
     Ok(next.to_dto())
 }

@@ -5,7 +5,7 @@
 //!
 //! 生命周期由持有者决定：
 //! - 拖出：`DoDragDrop` 期间持有，返回即 `Drop`（清会话目录）
-//! - 剪贴板：`AppState.clipboard_owner` 持有，直到被替换或退出提交
+//! - 剪贴板：`AppState.shared.clipboard_owner` 持有，直到被替换或退出提交
 
 #![allow(non_snake_case)]
 

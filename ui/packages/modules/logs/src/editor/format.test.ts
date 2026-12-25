@@ -94,10 +94,10 @@ describe("官方 Format 分段", () => {
     expect(formatUid("shell").length).toBe(9);
   });
 
-  it("formatOptionsKey 含 layout 与 appNames 版本，不含 colChars", () => {
+  it("进程名和列宽各自更新，只有全局格式进入 formatOptionsKey", () => {
     expect(formatOptionsKey({ ...all, scheme: "logcat" })).not.toBe(formatOptionsKey(all));
     expect(formatOptionsKey({ ...all, layout: "wrap" })).not.toBe(formatOptionsKey(all));
-    expect(formatOptionsKey({ ...all, appNamesKey: "9:com.foo" })).not.toBe(formatOptionsKey(all));
+    expect(formatOptionsKey({ ...all, appNames: { 9: "com.foo" } })).toBe(formatOptionsKey(all));
     expect(formatOptionsKey({ ...all, colChars: { tag: 30 } })).toBe(formatOptionsKey(all));
     expect(all).not.toHaveProperty("log_line_layout");
   });

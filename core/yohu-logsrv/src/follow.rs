@@ -38,7 +38,9 @@ pub(crate) enum FollowEnd {
     Cancelled,
     Offline,
     /// 工人正常退出（logcat 结束）。可同世代重启，但计入 attempt 预算。
-    Exited { code: i32 },
+    Exited {
+        code: i32,
+    },
     /// 可同世代重启的运输错误（IO / BadExit / 超时 / 泵 panic 等）。计入 attempt 预算。
     Error,
     /// 永久失败（无 adb 工具 / 候选失败 / 不支持 shell / 预算耗尽）：不再热重启，
@@ -142,10 +144,16 @@ async fn admit_line(
     batcher: &Batcher,
     record: LogRecord,
 ) -> Result<(), ()> {
-    if skip.as_ref().is_some_and(|known| skip_resume(known, &record)) {
+    if skip
+        .as_ref()
+        .is_some_and(|known| skip_resume(known, &record))
+    {
         return Ok(());
     }
-    if skip.as_ref().is_some_and(|known| advanced_past(known, &record)) {
+    if skip
+        .as_ref()
+        .is_some_and(|known| advanced_past(known, &record))
+    {
         *skip = None;
     }
     emit(ring, batcher, record).await
@@ -159,9 +167,7 @@ fn classify(result: &Result<i32, AdbError>, slot_cancelled: bool) -> FollowEnd {
         Ok(code) => FollowEnd::Exited { code: *code },
         Err(AdbError::DeviceOffline(_) | AdbError::NotOnline(_)) => FollowEnd::Offline,
         Err(
-            AdbError::ToolUnavailable
-            | AdbError::CandidatesFailed
-            | AdbError::UnsupportedShell,
+            AdbError::ToolUnavailable | AdbError::CandidatesFailed | AdbError::UnsupportedShell,
         ) => FollowEnd::Terminal,
         Err(
             AdbError::Cancelled
@@ -487,7 +493,13 @@ mod tests {
             ts: "2026-01-02 03:04:05.880".into(),
             identities: vec![(9999, 5678, "OtherTag".into(), "hello three".into())],
         };
-        let dup = record("2026-01-02 03:04:05.880", 9999, 5678, "OtherTag", "hello three");
+        let dup = record(
+            "2026-01-02 03:04:05.880",
+            9999,
+            5678,
+            "OtherTag",
+            "hello three",
+        );
         let newer = record("2026-01-02 03:04:06.000", 1, 1, "T", "next");
         assert!(skip_resume(&skip, &dup));
         assert!(!skip_resume(&skip, &newer));

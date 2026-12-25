@@ -21,8 +21,10 @@
 | `log.capture.start/stop/status` | 仅 Live adopt；generation |
 | `log.clear` / `log.clearDevice` / `log.processSnapshot` / `log.packageSnapshot` | 环 / logcat -c / ps / 已安装包名 |
 | `log.range` | 从设备环按 seq 取原始行；**列式二进制**（诊断/导出型低层读，不参与 UI 文档，ADR-v6-049/050） |
-| `log.query` | **core 侧过滤分页**（ADR-v6-050）：`serial,filter,from_seq,to_seq,limit,direction` → `{lines,has_more,ring_empty,ring_first_seq,ring_last_seq}`；UI 视口窗口唯一数据源 |
-| `log.export` | 当前窗口过滤条件下的环快照（ADR-v6-021） |
+| `log.freeze` | 输入 `serial`，返回只读历史的数字 ID，空环返回 null |
+| `log.release` | 输入 `snapshotId`，幂等释放该历史 |
+| `log.query` | `serial,filter,from_seq,to_seq,limit,direction,snapshot_id?` → `{serial,lines,has_more,ring_empty,ring_first_seq,ring_last_seq}`。向后读时 from 是上界，to 是下界 |
+| `log.export` | 按窗口下界和过滤条件导出。指定 `snapshot_id` 时仅读取该设备的指定快照 |
 | `mirror.start/stop/closeControl/present.setActive/layout/input/screenshot` | 投屏槽位；画面在壳内 Present（ADR-v6-024/026/027）。`mirror.start` 只传 `serial/control/connection/session_quality_touched`。**舞台开关** `mirror.present.setActive(active, dark)` 只由 `@yohu/workbench` 在模块身份变化时调用（离开 `screen-mirror` 同一拍 `false` 并拆 HWND；已经是目标开闭则不再 shutdown）。`dark` 是调用当时文档里已解析的主题。回来用上次可呈现 avail 建窗时，用这次的 `dark` 覆盖缓存里的铬色。`mirror.layout` 为相对主窗客户区的物理矩形：**.yohu-mirror__avail 格子**。另带会话旗标 `dpr/fullscreen/paused/control/has_device/failed/error/dark`。`dark` 跟工作台 `data-theme`。未激活时一切 layout（含 `visible=true`）丢弃。禁止 `video_width` / `stroke_px` / layout `epoch`。HWND 按 FramePipe 编码尺寸 contain 并画占用卡片，idle 铺满 avail。**`mirror.input`（ADR-v6-052）是唯一输入入口**：与 layout 同一坐标系、**一帧一包**（`MirrorInputBatch{serial,generation,events[]}`，≤32 条/包、≤60 包/秒；连续 move 只留最后一条、滚轮累加、`down/up/key/text/device_key/device_command` 不合并），UI 不算 dest；`generation` 与 `Stage.generation` 不符或为 `0` 时整包丢弃。事件词汇：`pointer`（`primary/secondary/middle/fourth/fifth`）、`wheel`（单位＝格）、`key`（DOM `code` + `meta`）、`text`、`device_key`（`back/home/app_switch/volume_*/power/brightness_*`）、`device_command`（`back_or_screen_on/display_power/expand_*/collapse_panels/rotate_device/clipboard_copy/clipboard_cut`）。**已删除** `mirror.pointer` 与 `mirror.inject`（设备栏按键改走 `device_key`，keycode 不再出现在 UI）。复制/剪切走 `device_command`，不另立命令。剪贴板正文不进 JS，也不进 `AppEvent`（走 `MirrorService` 独立通道）。阶段只信 `mirror/state`。界面重建读 `mirror.session`（槽位 + 呈现闩，ADR-v6-040）。禁止 `mirror.status`，禁止 `mirror.sync` |
 | `mirror.paste` | `req{serial,generation,intent}`，读取一次本机剪贴板。返回 `MirrorPasteOutcome`。文件传输全部完成才在 `note` 返回设备目录，取消与传输错误走 IPC 拒绝。 |
 | `mirror.clipboard.send` | `{serial,generation,text}`，仅用于输入法正文。和粘贴共用计划与返回模型。文本成功表示同代控制队列收下整组消息，设备应用未回执。 |
@@ -109,7 +111,7 @@ App onMount bindIpc()（listen 已可用）→ 各 store 订阅
 
 RingBuffer seq 单调；Batcher 聚合为设备水位信号（`log/appended`），有界 mpsc 满则丢信号不丢环；UI 持 seq 游标，按水位调用 `log.query` 从环过滤分页补齐（ADR-v6-049）。
 
-**日志：** `log.export` 只在用户操作时读环并按 domain 过滤落盘。首次、换过滤、恢复、实时增量和滚动分页统一走 `log.query`。`log.range` 只保留低层诊断读取，不参与 UI 视口主链（ADR-v6-050）。
+按 [ADR-v6-056](adr/ADR-v6-056.md)，首次读取、换过滤、恢复、增量和滚动分页统一走 `log.query`。停止后查询和导出都指定相同的历史 ID。`log.range` 用于原始范围诊断。
 
 **投屏帧：** 不进 JS。`yohu-mirror::FramePipe` 有界 8 帧，sticky 最后一份 config（先丢 delta，不丢 config）；**呈现线程 `try_recv` 直取**，禁止再泵进无界通道。满则丢待发帧，不影响设备 TCP。`mirror.start` 只传 `serial/control/connection/session_quality_touched`。
 
@@ -125,6 +127,7 @@ invoke files.push/pull/cancel → commands/files → transfer_runs::spawn / run
 invoke files.dragOut → commands/files → dnd drag_roots（立刻 DoDragDrop）→ 目录后台 files.dragOut / FileBrowser.list_tree(serial, remotes, generation)携带 BrowseAttach.generation；禁止 peek 槽位世代。（TreeLimit / TreeDepth fail-closed → ipc_file）→ GetData 才 transfer_runs::run
 invoke files.delete/mkdir/create → commands/files → mutator（超时在 mutate.rs）→ file_error_from_adb → ipc_file
 invoke files.rename → commands/files → mutator.rename：normalize_mut(源) → sibling_rename(落点，只换末段) → 两端各一次 readlink -f 复核 → ls -d 问占用（占用即 AlreadyExists，不覆盖）→ mv → file_error_from_adb → ipc_file
+invoke files.preview.open/get/cancel/openExternal/clear → commands/preview → PreviewRuns → yohu-files::PreviewService：generation 复核 → 普通文件确认 → 格式/大小上限 → cache/previews 临时文件 → TransferRunner pull → 原子改名；事件 `preview/progress` 只带 `id + serial + generation + preview_kind + bytes + fault`，Ready 后 `get` 返回文本或受控缓存路径，UI 以 Tauri asset protocol 加载媒体
 invoke clipboard.write(serial, generation, mode, items) → commands/clipboard require_online → clipboard::write：vfiles::drag_roots（同步 SafetyRoot）→ 目录后台 list_tree（触顶只丢系统文件格式，tree_fault 回 UI）→ run_on_main_thread(OleSetClipboard)（Windows）/ NSPasteboard（macOS）。**不** OleFlushClipboard → ClipboardWriteResult { formats, expanding, tree_fault }
 invoke clipboard.read → commands/clipboard → clipboard::read（主线程 OpenClipboard 重试 5×20ms；占用 → ClipboardError::Busy）→ ClipboardSnapshot { device, host_paths, text }（只元数据，不回字节）
 invoke clipboard.paste(serial, dest_dir) → commands/clipboard require_online → paste_runs::spawn → 读剪贴板 → pickRoute（私有格式 > 本机文件 > 文本）→ DeviceCopy/DeviceMove（同 serial，cp -R / mv）/ HostRelay（跨 serial，先全 pull 再 push，过 cache/clipboard/<job>/）/ HostPush（本机文件）/ Empty（IpcError，不建作业）→ ClipboardPasteTicket { job_id, route, planned }

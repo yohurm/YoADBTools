@@ -474,7 +474,11 @@ impl ProcessRunner {
         for attempt in 0..SPAWN_BUSY_TRIES {
             let mut cmd = Command::new(program);
             cmd.args(args)
-                .stdin(if piped_stdin { Stdio::piped() } else { Stdio::null() })
+                .stdin(if piped_stdin {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                })
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
             #[cfg(windows)]

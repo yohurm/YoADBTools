@@ -267,6 +267,8 @@ pub mod dir {
     pub const DRAG_OUT: &str = "drag-out";
     /// 文件页剪贴板会话目录（延迟渲染 / 小数据直写 / 跨设备中转）。
     pub const CLIPBOARD: &str = "clipboard";
+    /// 文件预览缓存目录，只存放经安全复核后拉取的副本。
+    pub const PREVIEWS: &str = "previews";
     /// Cisco OpenH264 二进制的单独目录。不进安装包。
     pub const OPENH264: &str = "openh264";
 }

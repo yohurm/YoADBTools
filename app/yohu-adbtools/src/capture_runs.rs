@@ -52,7 +52,7 @@ fn set_capacity(capture: &yohu_logsrv::CaptureService, capacity: usize) {
 
 /// 设置变更时的容量生效入口（`settings_apply` 唯一调用点）。
 pub fn apply_buffer_capacity(state: &AppState, capacity: usize) {
-    set_capacity(&state.capture, capacity);
+    set_capacity(&state.services.capture, capacity);
 }
 
 /// 采集编排的句柄视图：账本 + 槽位 + 任务中心。
@@ -80,9 +80,9 @@ impl CaptureShell {
 
     pub(crate) fn of(state: &AppState) -> Self {
         Self {
-            ledger: state.capture_runs.ledger(),
-            capture: Arc::clone(&state.capture),
-            tasks: Arc::clone(&state.tasks),
+            ledger: state.jobs.capture_runs.ledger(),
+            capture: Arc::clone(&state.services.capture),
+            tasks: Arc::clone(&state.services.tasks),
         }
     }
 
@@ -183,7 +183,7 @@ impl CaptureShell {
 /// 调用方已鉴权。
 pub async fn start(state: &AppState, serial: &str) -> Result<CaptureStart, LogError> {
     tracing::info!(serial = %serial, "log.capture.start");
-    let snap = state.settings.snapshot();
+    let snap = state.services.settings.snapshot();
     CaptureShell::of(state)
         .start(serial, snap.buffer_capacity, snap.clear_device_on_start)
         .await
@@ -220,18 +220,19 @@ pub fn default_export_dir(export_default_path: &str, fallback: PathBuf) -> PathB
 /// `ExportResult` 原样回给命令层（`lines` 是过滤后实际写出的条数，调用方据此提示）。
 pub async fn export(state: &AppState, req: ExportRequest) -> Result<ExportResult, LogError> {
     let default_dir = default_export_dir(
-        &state.settings.snapshot().export_default_path,
-        state.paths.exports_dir(),
+        &state.services.settings.snapshot().export_default_path,
+        state.services.paths.exports_dir(),
     );
-    let rings = Arc::clone(state.capture.ring_store());
+    let rings = Arc::clone(state.services.capture.ring_store());
     let serial = req.serial;
     let from_seq = req.from_seq;
     let filter = req.filter;
     let dest = req.path;
     let result = tokio::task::spawn_blocking(move || {
-        LogExporter::export(
+        LogExporter::export_source(
             &rings,
             &serial,
+            req.snapshot_id,
             from_seq,
             &filter,
             dest.as_deref().map(Path::new),
@@ -240,7 +241,10 @@ pub async fn export(state: &AppState, req: ExportRequest) -> Result<ExportResult
     })
     .await
     .map_err(|_| LogError::ExportJoin)??;
-    state.app_log.info(format!("日志已导出: {}", result.path));
+    state
+        .services
+        .app_log
+        .info(format!("日志已导出: {}", result.path));
     Ok(result)
 }
 

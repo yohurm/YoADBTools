@@ -15,6 +15,7 @@ pub async fn adb_exec(
 ) -> Result<ExecOutcome, IpcError> {
     state.require_online(&req.serial).map_err(ipc_session)?;
     state
+        .services
         .client
         .run(
             &req.serial,

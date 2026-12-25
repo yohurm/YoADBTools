@@ -39,10 +39,7 @@ fn parse_dict(tsv: &str) -> PinyinDict {
             }
         }
     }
-    PinyinDict {
-        syllables,
-        by_char,
-    }
+    PinyinDict { syllables, by_char }
 }
 
 fn dict() -> &'static PinyinDict {
@@ -71,7 +68,10 @@ pub fn is_pinyin_query(token: &str) -> bool {
 }
 
 fn needle_chars(token: &str) -> Vec<char> {
-    token.chars().filter(|&ch| !is_pinyin_separator(ch)).collect()
+    token
+        .chars()
+        .filter(|&ch| !is_pinyin_separator(ch))
+        .collect()
 }
 
 fn prefix_len(syl: &str, needle: &[char], ni: usize) -> usize {
@@ -86,7 +86,13 @@ fn prefix_len(syl: &str, needle: &[char], ni: usize) -> usize {
     n
 }
 
-fn consume(hay: &[char], hi: usize, needle: &[char], ni: usize, dict: &PinyinDict) -> Option<usize> {
+fn consume(
+    hay: &[char],
+    hi: usize,
+    needle: &[char],
+    ni: usize,
+    dict: &PinyinDict,
+) -> Option<usize> {
     if ni == needle.len() {
         return Some(hi);
     }
@@ -116,7 +122,12 @@ fn consume(hay: &[char], hi: usize, needle: &[char], ni: usize, dict: &PinyinDic
     consume(hay, hi + 1, needle, ni, dict)
 }
 
-fn find_from(hay: &[char], needle: &[char], from: usize, dict: &PinyinDict) -> Option<(usize, usize)> {
+fn find_from(
+    hay: &[char],
+    needle: &[char],
+    from: usize,
+    dict: &PinyinDict,
+) -> Option<(usize, usize)> {
     if needle.is_empty() {
         return None;
     }

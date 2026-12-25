@@ -105,11 +105,13 @@ pub(super) async fn run(
     job: &Job<'_>,
     plan: PastePlan,
 ) -> Result<MirrorPasteOutcome, PasteError> {
-    let id = state
-        .tasks
-        .register(format!("投屏暂存: {}", job.serial), String::new(), None);
-    let _task = Task(&state.tasks, id);
-    let root = state.paths.clipboard_dir();
+    let id =
+        state
+            .services
+            .tasks
+            .register(format!("投屏暂存: {}", job.serial), String::new(), None);
+    let _task = Task(&state.services.tasks, id);
+    let root = state.services.paths.clipboard_dir();
     let steps = plan.steps.clone();
     let cancel = job.token().clone();
     let snapshot = match tokio::task::spawn_blocking(move || freeze(&root, id, &steps, &cancel))
@@ -120,7 +122,12 @@ pub(super) async fn run(
         result => result?,
     };
     let check = || {
-        if job.token().is_cancelled() || !state.mirror.can_control(job.serial, job.generation()) {
+        if job.token().is_cancelled()
+            || !state
+                .services
+                .mirror
+                .can_control(job.serial, job.generation())
+        {
             return Err(PasteError::Cancelled);
         }
         Ok(())
@@ -128,12 +135,14 @@ pub(super) async fn run(
     check()?;
     let dir = snapshot.remote.as_str();
     state
+        .services
         .mutator
         .mkdir(job.serial, dir, job.token().clone())
         .await
         .map_err(PasteError::File)?;
     let path = upload(&snapshot, check, |local, name| async move {
         let target = state
+            .services
             .mutator
             .resolve_drop_target(
                 job.serial,

@@ -59,9 +59,7 @@ pub use mirror::{
     apply_protocol, is_tcp_connection, params_of, start_encode, start_force_forward,
     MirrorEncodeParams, USB_ENCODE, WIFI_ENCODE,
 };
-pub use paste::{
-    plan_paste, ClipContent, PasteContext, PastePlan, PasteRefusal, PasteStep,
-};
+pub use paste::{plan_paste, ClipContent, PasteContext, PastePlan, PasteRefusal, PasteStep};
 pub use path::{
     invalid_name_text, join_path, not_absolute_text, parent_of, path_segments, traversal_text,
     PathError, RemotePath,

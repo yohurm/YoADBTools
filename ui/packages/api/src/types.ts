@@ -65,6 +65,7 @@ export type LogQueryDirection = "forward" | "backward";
 
 /** core 侧过滤分页请求：UI 只持视口，过滤/分页在 core 执行。 */
 export interface LogQueryRequest {
+  snapshot_id?: number;
   serial: string;
   filter: LogFilter;
   from_seq: number;
@@ -379,6 +380,76 @@ export interface RemoteEntry {
   mtime?: string;
 }
 
+// ===== preview =====
+
+export type PreviewKind = "text" | "image" | "audio" | "video" | "unsupported";
+export type PreviewTextFormat = "plain" | "code" | "markdown" | "html" | "xml";
+export type PreviewState = "queued" | "running" | "ready" | "unsupported" | "failed" | "cancelled";
+export type PreviewFault =
+  | { kind: "not_attached" }
+  | { kind: "remote_not_found" }
+  | { kind: "not_a_file" }
+  | { kind: "permission_denied" }
+  | { kind: "too_large"; limit: number }
+  | { kind: "unsupported" }
+  | { kind: "device_offline"; serial: string }
+  | { kind: "timeout" }
+  | { kind: "io" }
+  | { kind: "cancelled" }
+  | { kind: "cache" }
+  | { kind: "encoding" }
+  | { kind: "internal" };
+
+export interface PreviewRequest {
+  serial: string;
+  generation: number;
+  path: string;
+}
+
+export interface PreviewTicket {
+  id: number;
+  serial: string;
+  generation: number;
+}
+
+export interface PreviewProgress {
+  id: number;
+  serial: string;
+  generation: number;
+  state: PreviewState;
+  preview_kind?: PreviewKind;
+  bytes: number;
+  total?: number;
+  fault?: PreviewFault;
+}
+
+export interface PreviewDescriptor {
+  id: number;
+  name: string;
+  kind: PreviewKind;
+  mime?: string;
+  size: number;
+  text_format?: PreviewTextFormat;
+  text?: string;
+  truncated: boolean;
+  /** 仅为应用预览缓存路径，先转换成 asset URL 再交给媒体元素。 */
+  asset_path?: string;
+}
+
+/** 文件预览的跨模块上下文。文件页只负责组装，预览面板与弹窗只消费这个 DTO。 */
+export interface PreviewContext {
+  serial: string;
+  generation: number;
+  path: string;
+  entry: {
+    name: string;
+    kind: EntryKind;
+    size: number;
+    permission: string;
+    mtime: string;
+  };
+}
+
 // ===== clipboard（ADR-v6-051）=====
 
 /** 一次复制/剪切的一条。清单里已有这些字段，不再 ls。 */
@@ -479,6 +550,7 @@ export interface AdbExecRequest {
 }
 
 export interface ExportRequest {
+  snapshot_id?: number;
   serial: string;
   from_seq: number;
   filter: LogFilter;
@@ -900,7 +972,8 @@ export type AppEvent =
       ok: boolean;
       truncated: boolean;
     }
-  | { kind: "updateProgress" } & UpdateProgress;
+  | { kind: "updateProgress" } & UpdateProgress
+  | { kind: "previewProgress" } & PreviewProgress;
 
 /** 文本剪贴板同步方向（与 yohu-protocol::ClipboardDirection 一致）。 */
 export type MirrorClipboardDirection = "device_to_host" | "host_to_device";
@@ -922,6 +995,7 @@ export const EVENT_NAMES = {
   mirrorPainted: "mirror/painted",
   mirrorClipboard: "mirror/clipboard",
   updateProgress: "update/progress",
+  previewProgress: "preview/progress",
 } as const;
 
 // ===== error =====

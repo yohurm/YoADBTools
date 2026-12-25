@@ -27,8 +27,8 @@ pub fn device_status(
     serial: Option<String>,
 ) -> Result<Vec<DeviceStatus>, IpcError> {
     match serial {
-        Some(s) if !s.is_empty() => Ok(state.status.snapshot(&s).into_iter().collect()),
-        _ => Ok(state.status.snapshot_all()),
+        Some(s) if !s.is_empty() => Ok(state.services.status.snapshot(&s).into_iter().collect()),
+        _ => Ok(state.services.status.snapshot_all()),
     }
 }
 
@@ -41,8 +41,9 @@ pub async fn device_set_night_mode(
 ) -> Result<DeviceStatus, IpcError> {
     state.require_online(&serial).map_err(ipc_session)?;
     state
+        .services
         .status
-        .set_night(&serial, night, state.root_cancel.child_token())
+        .set_night(&serial, night, state.shared.root_cancel.child_token())
         .await
         .map_err(|err| ipc_adb(&err))
 }

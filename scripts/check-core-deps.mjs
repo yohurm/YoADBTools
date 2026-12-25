@@ -7,6 +7,10 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+
+const root = resolve(import.meta.dirname, "..");
 
 const result = spawnSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], {
   encoding: "utf8",
@@ -64,6 +68,22 @@ for (const pkg of metadata.packages) {
     if (!productionDeps.includes(dep)) {
       failures.push(`${pkg.name} 缺少声明的生产依赖 ${dep}`);
     }
+  }
+}
+
+function rustFiles(directory) {
+  const entries = readdirSync(directory, { withFileTypes: true });
+  return entries.flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return rustFiles(path);
+    return entry.isFile() && entry.name.endsWith(".rs") ? [path] : [];
+  });
+}
+
+for (const path of rustFiles(join(root, "core/yohu-files/src"))) {
+  const source = readFileSync(path, "utf8");
+  if (/yohu_adb::parse\b/.test(source)) {
+    failures.push(`${relative(root, path)} must use the yohu-adb root facade instead of parse internals`);
   }
 }
 

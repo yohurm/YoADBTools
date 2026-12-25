@@ -117,6 +117,10 @@ impl AppPaths {
         self.cache_dir.join(dir::CLIPBOARD)
     }
 
+    pub fn preview_dir(&self) -> PathBuf {
+        self.cache_dir.join(dir::PREVIEWS)
+    }
+
     pub fn webview_dir(&self) -> PathBuf {
         self.cache_dir.join(dir::WEBVIEW)
     }

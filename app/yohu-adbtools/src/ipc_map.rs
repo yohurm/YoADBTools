@@ -6,6 +6,7 @@ use yohu_adb::AdbError;
 use yohu_domain::SettingError;
 use yohu_domain::{DeviceSessionError, LibraryError};
 use yohu_files::FileError;
+use yohu_files::PreviewError;
 use yohu_logsrv::LogError;
 use yohu_mirror::MirrorError;
 use yohu_protocol::{IpcError, IpcErrorCode};
@@ -146,6 +147,20 @@ pub fn ipc_file(e: FileError) -> IpcError {
             };
             ipc_code(code, named.to_string())
         }
+    }
+}
+
+pub fn ipc_preview(e: PreviewError) -> IpcError {
+    match e {
+        PreviewError::File(file) => ipc_file(file),
+        PreviewError::TooLarge { limit } => ipc_code(
+            IpcErrorCode::InvalidArgs,
+            format!("预览文件超过 {limit} 字节"),
+        ),
+        PreviewError::NotAFile(_) => ipc_code(IpcErrorCode::InvalidArgs, "只能预览普通文件"),
+        PreviewError::Unsupported => ipc_code(IpcErrorCode::InvalidArgs, "不支持预览此文件"),
+        PreviewError::Cache(_) => ipc_code(IpcErrorCode::Internal, "预览缓存操作失败"),
+        PreviewError::Encoding => ipc_code(IpcErrorCode::InvalidArgs, "文件编码暂不支持"),
     }
 }
 

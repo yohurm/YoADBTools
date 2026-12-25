@@ -4,8 +4,7 @@
 
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
-use yohu_adb::parse::remote_stderr::{self, RemoteStderr};
-use yohu_adb::AdbError;
+use yohu_adb::{classify_remote_stderr, AdbError, RemoteStderr};
 
 /// 「路径非法」。已是绝对路径，但没有可操作的条目名。
 pub fn illegal_path_text(path: &str) -> String {
@@ -111,7 +110,7 @@ pub enum FileError {
 /// stderr 分类在 `yohu-adb`，与 `readlink` 同一份针。
 pub(crate) fn file_error_from_adb(path: &str, err: AdbError) -> FileError {
     match err {
-        AdbError::BadExit { stderr, .. } => match remote_stderr::classify(&stderr) {
+        AdbError::BadExit { stderr, .. } => match classify_remote_stderr(&stderr) {
             Some(RemoteStderr::NotFound) => FileError::RemoteNotFound(path.to_string()),
             Some(RemoteStderr::NotADirectory) => FileError::NotADirectory(path.to_string()),
             Some(RemoteStderr::PermissionDenied) => FileError::PermissionDenied(path.to_string()),

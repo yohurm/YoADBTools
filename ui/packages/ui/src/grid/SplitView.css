@@ -1,0 +1,92 @@
+.yohu-split-view {
+  display: grid;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.yohu-split-view__main,
+.yohu-split-view__aside {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  contain: size layout;
+}
+
+.yohu-split-view__main {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.yohu-split-view__aside {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.yohu-split-view[data-side="start"] .yohu-split-view__main {
+  grid-column: 3;
+}
+
+.yohu-split-view[data-side="start"] .yohu-split-view__aside {
+  grid-column: 1;
+}
+
+.yohu-split-view__divider {
+  position: relative;
+  z-index: 2;
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  min-height: 0;
+  align-self: stretch;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.yohu-split-view__divider::before,
+.yohu-split-view__divider::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.yohu-split-view__divider::before {
+  inset-block: 0;
+  width: var(--yohu-stroke-hairline);
+  background: var(--yohu-splitter, var(--yohu-border));
+}
+
+.yohu-split-view__divider::after {
+  top: 50%;
+  width: var(--yohu-space-2xs);
+  height: var(--yohu-control-height);
+  border-radius: var(--yohu-radius-pill);
+  background: var(--yohu-splitter, var(--yohu-border));
+  opacity: .85;
+  transform: translate(-50%, -50%);
+  transition: background-color var(--yohu-motion-effects-fast), box-shadow var(--yohu-motion-effects-fast), opacity var(--yohu-motion-effects-fast);
+}
+
+.yohu-split-view__divider:hover::after,
+.yohu-split-view__divider:focus-visible::after,
+.yohu-split-view__divider[data-active]::after {
+  background: var(--yohu-accent);
+  box-shadow: 0 0 0 var(--yohu-space-2xs) var(--yohu-accent-soft);
+  opacity: 1;
+}
+
+html[data-yohu-split-resizing] * {
+  cursor: col-resize !important;
+}
+
+html[data-yohu-split-resizing] {
+  user-select: none;
+}

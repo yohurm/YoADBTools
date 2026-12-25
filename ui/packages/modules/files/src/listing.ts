@@ -99,7 +99,6 @@ export function createListingStore() {
     pivot: null as string | null,
   });
   const [ui, setUi] = createStore({
-    previewOpen: false,
     colWidths: defaultFileColWidths(),
   });
 
@@ -599,10 +598,6 @@ export function createListingStore() {
     setUi("colWidths", applyColWidth(ui.colWidths, spec, width));
   }
 
-  function togglePreview(): void {
-    setUi("previewOpen", (v) => !v);
-  }
-
   let selectedCache: { names: string[]; set: Set<string> } | null = null;
   const selectedSet = (): Set<string> => {
     const names = selection.names;
@@ -648,7 +643,6 @@ export function createListingStore() {
     selectAll,
     clearSelection,
     setColWidth,
-    togglePreview,
     selectedSet,
     selectedEntries,
     singleEntry,

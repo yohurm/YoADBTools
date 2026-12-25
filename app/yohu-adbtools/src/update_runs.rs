@@ -103,11 +103,11 @@ impl UpdateRuns {
 pub async fn check(state: &AppState) -> Result<RemoteUpdate, UpdateError> {
     let platform =
         PlatformInfo::from_identity(&AppIdentity::with_version(env!("CARGO_PKG_VERSION")));
-    check_configured(&state.paths.config_dir, platform).await
+    check_configured(&state.services.paths.config_dir, platform).await
 }
 
 pub fn info(state: &AppState) -> Result<UpdateChannelInfo, UpdateError> {
-    describe_channel(&state.paths.config_dir)
+    describe_channel(&state.services.paths.config_dir)
 }
 
 /// 登记任务并后台下载；invoke 边界立即返回 [`UpdateDownloadAccepted`]。
@@ -117,15 +117,18 @@ pub fn spawn_download(
     request: UpdateDownloadRequest,
 ) -> Result<UpdateDownloadAccepted, UpdateError> {
     yohu_update::assert_http_url(&request.url)?;
-    let cancel = state.update_runs.replace_cancel();
+    let cancel = state.jobs.update_runs.replace_cancel();
     let version_label = if request.version.is_empty() {
         "安装包".into()
     } else {
         format!("v{}", request.version.trim_start_matches(['v', 'V']))
     };
-    let task_id = state.tasks.register("下载更新".into(), version_label, None);
-    let event_tx = state.event_tx.clone();
-    let config_dir = state.paths.config_dir.clone();
+    let task_id = state
+        .services
+        .tasks
+        .register("下载更新".into(), version_label, None);
+    let event_tx = state.shared.event_tx.clone();
+    let config_dir = state.services.paths.config_dir.clone();
     let version = request.version.clone();
     let app = app.clone();
 
@@ -135,10 +138,10 @@ pub fn spawn_download(
         })
         .await;
         let state = app.state::<AppState>();
-        state.update_runs.clear_if_current(&cancel);
-        state.tasks.finish(task_id);
+        state.jobs.update_runs.clear_if_current(&cancel);
+        state.services.tasks.finish(task_id);
         if let Err(e) = result {
-            state.app_log.warn(format!("更新下载失败: {e}"));
+            state.services.app_log.warn(format!("更新下载失败: {e}"));
             UpdateRuns::emit_failed(&event_tx, version, e);
         }
     });
@@ -151,7 +154,7 @@ pub fn install(app: &AppHandle, state: &AppState, path: &str) -> Result<(), Upda
     let relaunch = installed_exe_path()?;
     let pid = std::process::id();
     UpdateRuns::emit_progress(
-        &state.event_tx,
+        &state.shared.event_tx,
         UpdateProgress {
             version: String::new(),
             stage: UpdateStage::Applying,
@@ -163,20 +166,26 @@ pub fn install(app: &AppHandle, state: &AppState, path: &str) -> Result<(), Upda
     );
     let should_exit = spawn_overlay_install(&installer, pid, &relaunch)?;
     if should_exit {
-        state.app_log.info("已启动覆盖安装，即将退出以便写入主程序");
-        state.root_cancel.cancel();
-        if let Err(e) = state.settings.save_atomic() {
+        state
+            .services
+            .app_log
+            .info("已启动覆盖安装，即将退出以便写入主程序");
+        state.shared.root_cancel.cancel();
+        if let Err(e) = state.services.settings.save_atomic() {
             tracing::warn!("覆盖安装前保存设置失败: {e}");
         }
         app.exit(0);
     } else {
-        state.app_log.info("已打开安装包，请拖入应用程序文件夹");
+        state
+            .services
+            .app_log
+            .info("已打开安装包，请拖入应用程序文件夹");
     }
     Ok(())
 }
 
 pub fn cancel(state: &AppState) {
-    state.update_runs.cancel();
+    state.jobs.update_runs.cancel();
 }
 
 pub fn open(url: &str) -> Result<(), UpdateError> {

@@ -170,9 +170,7 @@ pub fn conventional_installer_name(platform: &PlatformInfo, version: &str) -> Op
         (InstallerKind::Nsis, CpuArch::X64) => {
             Some(format!("YohuAdbTools_{version}_x64-setup.exe"))
         }
-        (InstallerKind::Dmg, CpuArch::Arm64) => {
-            Some(format!("YohuAdbTools_{version}_aarch64.dmg"))
-        }
+        (InstallerKind::Dmg, CpuArch::Arm64) => Some(format!("YohuAdbTools_{version}_aarch64.dmg")),
         (InstallerKind::Dmg, CpuArch::X64) => Some(format!("YohuAdbTools_{version}_x64.dmg")),
         (InstallerKind::Nsis, CpuArch::Arm64) => None,
         (InstallerKind::Deb, CpuArch::X64) => Some(format!("YohuAdbTools_{version}_amd64.deb")),
@@ -412,9 +410,6 @@ mod tests {
         .unwrap();
         assert!(!update.has_new_version);
         assert!(update.installer_url.is_none());
-        assert_eq!(
-            update.page_url,
-            "https://github.com/yohurm/YoADBTools"
-        );
+        assert_eq!(update.page_url, "https://github.com/yohurm/YoADBTools");
     }
 }

@@ -63,6 +63,9 @@ pub enum LogQueryDirection {
 /// core 侧过滤分页请求（ADR-v6-050）：UI 只持视口，过滤与分页在 core 执行。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogQueryRequest {
+    /// 停止后的只读历史。省略时读设备实时环。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<u64>,
     pub serial: String,
     pub filter: LogFilter,
     /// 游标下界（含）。

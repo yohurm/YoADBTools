@@ -136,11 +136,14 @@ fn spawn(
     steps: Vec<ScheduledStep>,
     serials: Vec<String>,
 ) -> u32 {
-    let (run_id, cancel) = state.group_runs.allocate();
+    let (run_id, cancel) = state.jobs.group_runs.allocate();
     let detail = format!("{} 台设备 · {} 条命令", serials.len(), steps.len());
-    let task_id = state.tasks.register(task_name, detail, Some(run_id));
+    let task_id = state
+        .services
+        .tasks
+        .register(task_name, detail, Some(run_id));
     let (tx, mut rx) = mpsc::channel::<yohu_domain::GroupRunEvent>(GROUP_EVENT_CHANNEL_CAP);
-    let sink = state.event_tx.clone();
+    let sink = state.shared.event_tx.clone();
 
     tokio::spawn(async move {
         let forward = tokio::spawn(async move {
@@ -151,21 +154,21 @@ fn spawn(
 
         let executor = GroupExecutor::new({
             let state = app.state::<AppState>();
-            state.client.clone()
+            state.services.client.clone()
         });
         executor.run(&steps, &serials, tx, cancel).await;
         let _ = forward.await;
 
         let state = app.state::<AppState>();
-        state.group_runs.release(run_id);
-        state.tasks.finish(task_id);
+        state.jobs.group_runs.release(run_id);
+        state.services.tasks.finish(task_id);
     });
 
     run_id
 }
 
 pub fn cancel(state: &AppState, run_id: u32) -> Result<(), GroupRunError> {
-    if state.group_runs.cancel(run_id) {
+    if state.jobs.group_runs.cancel(run_id) {
         Ok(())
     } else {
         Err(GroupRunError::RunNotFound(run_id))

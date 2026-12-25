@@ -22,6 +22,7 @@ import {
   sortEntries,
   type ListingEntry,
 } from "./model";
+import { FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, clampFilePreviewWidth } from "./file-layout";
 
 describe("model 零 IPC", () => {
   it("不认错码、不转导出 errorText", () => {
@@ -167,9 +168,10 @@ describe("fileTypeLabel（类型列）", () => {
     expect(entrySizeText("symlink", 0, "—")).toBe("—");
     const dir = dirname(fileURLToPath(import.meta.url));
     const table = readFileSync(resolve(dir, "FileTable.tsx"), "utf8");
-    const preview = readFileSync(resolve(dir, "PreviewPane.tsx"), "utf8");
+    const preview = readFileSync(resolve(dir, "preview/PreviewPane.tsx"), "utf8") +
+      readFileSync(resolve(dir, "preview/PreviewBody.tsx"), "utf8");
     expect(table).toContain("entrySizeText");
-    expect(preview).toContain("entrySizeText");
+    expect(preview).toContain("previewEntrySizeText");
     expect(table).not.toContain("formatByteCount");
     expect(table).not.toContain('"ascending" | "descending" | "none"');
     expect(preview).not.toContain("formatByteCount");
@@ -179,6 +181,16 @@ describe("fileTypeLabel（类型列）", () => {
 describe("fileColTemplate", () => {
   it("前三列定宽，日期列吃剩余", () => {
     expect(fileColTemplate(defaultFileColWidths())).toBe("240px 72px 80px minmax(168px, 1fr)");
+  });
+});
+
+describe("预览栏宽度", () => {
+  it("限制在可操作范围并保持默认宽度", () => {
+    expect(FILE_PREVIEW_DEFAULT_WIDTH).toBe(300);
+    expect(clampFilePreviewWidth(Number.NaN)).toBe(FILE_PREVIEW_DEFAULT_WIDTH);
+    expect(clampFilePreviewWidth(FILE_PREVIEW_MIN_WIDTH - 1)).toBe(FILE_PREVIEW_MIN_WIDTH);
+    expect(clampFilePreviewWidth(FILE_PREVIEW_MAX_WIDTH + 1)).toBe(FILE_PREVIEW_MAX_WIDTH);
+    expect(clampFilePreviewWidth(321.6)).toBe(322);
   });
 });
 

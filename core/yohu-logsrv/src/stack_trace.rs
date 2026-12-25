@@ -162,10 +162,7 @@ mod tests {
         for line in &out {
             assert!(!line.contains('\u{00A0}'), "NBSP 不得进入正文: {line:?}");
         }
-        assert_eq!(
-            out[2], out[0],
-            "补出的帧必须与原始帧逐字相同（无标记差异）"
-        );
+        assert_eq!(out[2], out[0], "补出的帧必须与原始帧逐字相同（无标记差异）");
     }
 
     #[test]

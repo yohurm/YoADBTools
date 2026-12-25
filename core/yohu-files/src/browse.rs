@@ -14,8 +14,8 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::fault::{
-    file_error_from_adb, file_error_from_browse, file_error_from_browse_parse,
-    reject_if_cancelled, FileError,
+    file_error_from_adb, file_error_from_browse, file_error_from_browse_parse, reject_if_cancelled,
+    FileError,
 };
 use crate::guard::{join_canonical, normalize_browse, recheck_resolved, RecheckKind};
 use yohu_adb::{AdbClient, AdbError, DeviceShell, DeviceShellError, ShellFault};
@@ -108,10 +108,7 @@ impl FileBrowser {
         let Some(slot) = self.slot(serial) else {
             return false;
         };
-        let starting = matches!(
-            *slot.lock_slot(),
-            SlotInner::Starting { .. }
-        );
+        let starting = matches!(*slot.lock_slot(), SlotInner::Starting { .. });
         starting
     }
 
@@ -215,10 +212,7 @@ impl FileBrowser {
         if remove {
             let mut map = self.lock_sessions();
             if let Some(slot) = map.get(serial) {
-                let closed = matches!(
-                    *slot.lock_slot(),
-                    SlotInner::Closed
-                );
+                let closed = matches!(*slot.lock_slot(), SlotInner::Closed);
                 if closed {
                     map.remove(serial);
                 }

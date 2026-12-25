@@ -2,18 +2,18 @@
  * 文件管理 View：挂载、传 ref、接线 store。拖放会话与对话框自持状态。
  */
 
-import { Show, createEffect, onCleanup, onMount, untrack } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup, onMount, untrack } from "solid-js";
 
-import { writeClipboard, clipboardFailureText, boundSerial, DEVICE_UNSELECTED, dialogFailureText, dialogOpenFile, dialogPickAccepted, dialogSaveFile, hostBaseName, ModuleTitle, type DeviceSession, type DialogPick } from "@yohu/api";
+import { writeClipboard, clipboardFailureText, boundSerial, DEVICE_UNSELECTED, dialogFailureText, dialogOpenFile, dialogPickAccepted, dialogSaveFile, hostBaseName, ModuleTitle, type DeviceSession, type DialogPick, type PreviewContext } from "@yohu/api";
 import {
   YoBadge,
   YoButton,
   YoChrome,
-  YoCollapse,
   YoEmptyState,
   YoIconButton,
   YoPage,
   YoPanel,
+  YoSplitView,
   YoToaster,
   attachPanelKeys,
   closeContextMenu,
@@ -27,6 +27,7 @@ import { CreateDialog, type CreateDialogApi } from "./CreateDialog";
 import { DeleteDialog, type DeleteDialogApi } from "./DeleteDialog";
 import { FileTable } from "./FileTable";
 import { PreviewPane } from "./PreviewPane";
+import { PreviewDialog } from "./preview/PreviewDialog";
 import { RenameDialog, type RenameDialogApi } from "./RenameDialog";
 import { TransferToasts } from "./TransferToasts";
 import { createDropSession } from "./drop-session";
@@ -52,6 +53,7 @@ import { AddressSlot } from "./AddressSlot";
 import { listingStore } from "./listing";
 import { transferStore } from "./transfers";
 import { clipboardStore, copyNoteTone } from "./clipboard";
+import { FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, createFileLayoutStore } from "./file-layout";
 import "./files.css";
 
 export function FileView(props: DeviceSession) {
@@ -66,9 +68,24 @@ export function FileView(props: DeviceSession) {
   let renameDialog: RenameDialogApi | undefined;
 
   const focusedSerial = (): string | null => boundSerial(props.selectedSerials);
+  const layout = createFileLayoutStore();
+  const [previewDialogOpen, setPreviewDialogOpen] = createSignal(false);
   const singleListedFile = (): ReturnType<typeof listingStore.singleFile> => listingStore.singleFile();
   const singleListedEntry = (): ReturnType<typeof listingStore.singleEntry> => listingStore.singleEntry();
-  const previewShown = (): boolean => listingStore.ui.previewOpen;
+  const previewShown = (): boolean => layout.state.previewOpen;
+  const previewContext = (): PreviewContext | undefined => {
+    const entry = singleListedEntry();
+    const serial = listingStore.serial();
+    const generation = listingStore.generation();
+    if (!entry || !serial || !generation) return undefined;
+    const path = childPath(listingStore.session.path, entry.name);
+    if (path.ok === false) return undefined;
+    return { serial, generation, path: path.path, entry };
+  };
+  const openPreviewDialog = (): void => {
+    if (!previewContext()) return;
+    setPreviewDialogOpen(true);
+  };
   const showFailure = (failure: string | undefined): void => {
     if (failure) toaster.show(failure, "error");
   };
@@ -308,7 +325,7 @@ export function FileView(props: DeviceSession) {
               <YoButton
                 buttonStyle="normal" tone="neutral"
                 aria-expanded={previewShown()}
-                onClick={() => listingStore.togglePreview()}
+                onClick={() => layout.togglePreview()}
               >
                 {previewToggleLabel(previewShown())}
               </YoButton>
@@ -317,40 +334,59 @@ export function FileView(props: DeviceSession) {
         ]}
       />
 
-      <div class="yohu-files__stage">
-        <div class="yohu-files__explorer" data-drop="files">
-          <YoPanel
-            variant="pane"
-            overflow="hidden"
-            role="ops"
-            edge={panelHotEdge(dropHot())}
-            header={<AddressSlot api={(slot) => { addressSlot = slot; }} />}
-          >
-            <Show
-              when={focusedSerial()}
-              fallback={<YoEmptyState fill icon="folder" title={DEVICE_UNSELECTED} description="请在左侧设备栏选择在线设备" />}
+      <YoSplitView
+        open={previewShown()}
+        size={layout.state.previewWidth}
+        minSize={FILE_PREVIEW_MIN_WIDTH}
+        maxSize={FILE_PREVIEW_MAX_WIDTH}
+        label="调节预览栏宽度"
+        onSizeChange={(width, phase) => {
+          if (phase === "end") layout.setPreviewWidth(width);
+        }}
+        main={
+          <div class="yohu-files__explorer" data-drop="files">
+            <YoPanel
+              variant="pane"
+              overflow="hidden"
+              role="ops"
+              edge={panelHotEdge(dropHot())}
+              header={<AddressSlot api={(slot) => { addressSlot = slot; }} />}
             >
-              <FileTable
-                dropDirName={dropDirName()}
-                listRef={(el) => { listEl = el; }}
-                onOffset={(block) => { listOffset = block; }}
-                onContextMenu={openListMenu}
-              />
-            </Show>
-          </YoPanel>
-        </div>
-        <div class="yohu-files__preview-slot" data-drop="ignore">
-          <YoCollapse open={previewShown()} axis="inline" recipe="panel" flex="hug">
-            <div class="yohu-files__preview-dock">
-              <PreviewPane />
-            </div>
-          </YoCollapse>
-        </div>
-      </div>
+              <Show
+                when={focusedSerial()}
+                fallback={<YoEmptyState fill icon="folder" title={DEVICE_UNSELECTED} description="请在左侧设备栏选择在线设备" />}
+              >
+                <FileTable
+                  dropDirName={dropDirName()}
+                  listRef={(el) => { listEl = el; }}
+                  onOffset={(block) => { listOffset = block; }}
+                  onContextMenu={openListMenu}
+                />
+              </Show>
+            </YoPanel>
+          </div>
+        }
+        aside={
+          <div class="yohu-files__preview-dock" data-drop="ignore">
+            <PreviewPane
+              context={previewContext}
+              onDownload={startDownload}
+              onClose={() => layout.togglePreview()}
+              onExpand={openPreviewDialog}
+            />
+          </div>
+        }
+      />
       <div data-drop="ignore">
         <DeleteDialog api={(api) => { deleteDialog = api; }} />
         <CreateDialog api={(api) => { createDialog = api; }} />
         <RenameDialog api={(api) => { renameDialog = api; }} />
+        <PreviewDialog
+          open={previewDialogOpen}
+          context={previewContext}
+          onClose={() => setPreviewDialogOpen(false)}
+          onDownload={startDownload}
+        />
       </div>
       <TransferToasts toaster={toaster} />
       <YoToaster toaster={toaster} />

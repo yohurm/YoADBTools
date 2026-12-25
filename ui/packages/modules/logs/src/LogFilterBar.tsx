@@ -1,5 +1,5 @@
 /**
- * 过滤条：级别分段 / Tag Chip / 关键字。变更走 store.patchFilter。
+ * 过滤条：级别分段 / Tag Chip / 关键字。通过 onFilter 交给宿主。
  */
 
 import type { JSX } from "solid-js";
@@ -19,13 +19,14 @@ import { LEVELS, levelKey, normalizeLevels, parseTagFilterNeedles, tagFilterActi
 
 import { yohuLevelVar } from "./editor/format";
 import { joinTagInput, levelLabel, removeTagNeedle, scopeBadge } from "./filter";
-import { logStore } from "./store";
-import type { LogSessionState } from "./log-model";
+import type { LogSessionState, SessionFilterPatch } from "./log-model";
 
-function TagFilterField(props: { session: LogSessionState }) {
+type FilterProps = { session: LogSessionState; onFilter: (patch: SessionFilterPatch) => void };
+
+function TagFilterField(props: FilterProps) {
   const parsed = (): ReturnType<typeof parseTagFilterNeedles> => parseTagFilterNeedles(props.session.tagContains);
   const write = (raw: string): void => {
-    logStore.patchFilter(props.session.id, { tagContains: raw });
+    props.onFilter({ tagContains: raw });
   };
   return (
     <YoTextField
@@ -78,8 +79,7 @@ const LEVEL_ITEMS = LEVELS.map((letter) => {
   };
 });
 
-export function LogFilterBar(props: {
-  session: LogSessionState;
+export function LogFilterBar(props: FilterProps & {
   keywordRef: (el: YoSearchControl) => void;
 }): JSX.Element {
   return (
@@ -93,12 +93,12 @@ export function LogFilterBar(props: {
           items={LEVEL_ITEMS}
           values={[...props.session.levels]}
           onChangeValues={(values) =>
-            logStore.patchFilter(props.session.id, { levels: normalizeLevels(values) })
+            props.onFilter({ levels: normalizeLevels(values) })
           }
         />
       </div>
       <span class="yohu-logs__field yohu-logs__field--tag">
-        <TagFilterField session={props.session} />
+        <TagFilterField session={props.session} onFilter={props.onFilter} />
       </span>
       <span class="yohu-logs__search yohu-logs__field">
         <YoSearch
@@ -106,7 +106,7 @@ export function LogFilterBar(props: {
           placeholder="检索消息"
           value={props.session.keyword}
           inputRef={props.keywordRef}
-          onInput={(v) => logStore.patchFilter(props.session.id, { keyword: v })}
+          onInput={(v) => props.onFilter({ keyword: v })}
         />
       </span>
       <span class="yohu-logs__scope">

@@ -205,10 +205,10 @@ describe("传输 toast 契约", () => {
   });
 });
 
-function loadPreviewPane(): string {
+function loadPreviewFile(name: string): string {
   const candidates = [
-    resolve(process.cwd(), "src/PreviewPane.tsx"),
-    resolve(process.cwd(), "packages/modules/files/src/PreviewPane.tsx"),
+    resolve(process.cwd(), `src/preview/${name}`),
+    resolve(process.cwd(), `packages/modules/files/src/preview/${name}`),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
@@ -218,7 +218,8 @@ function loadPreviewPane(): string {
   return "";
 }
 
-const previewPane = loadPreviewPane();
+const previewPane = `${loadPreviewFile("PreviewPane.tsx")}\n${loadPreviewFile("PreviewBody.tsx")}`;
+const previewDialog = loadPreviewFile("PreviewDialog.tsx");
 
 describe("预览图标尺寸", () => {
   it("只消费 Layout.IconPreview，不写死 48", () => {
@@ -269,8 +270,8 @@ describe("页眉按钮样式", () => {
     expect(previewPane).toContain("PREVIEW_TITLE");
     expect(previewPane).toContain("PREVIEW_COLLAPSE");
     expect(previewPane).not.toContain('title="收起预览"');
-    expect(previewPane).toContain('fileColumnHeader("type")');
-    expect(previewPane).toContain('fileColumnHeader("size")');
+    expect(previewPane).toContain("previewEntryTypeLabel");
+    expect(previewPane).toContain("previewEntrySizeText");
     expect(previewPane).toContain('term: "修改时间"');
   });
 });
@@ -306,10 +307,10 @@ function loadDropSession(): string {
 const dropSessionSrc = loadDropSession();
 
 describe("预览栏折叠", () => {
-  it("走 YoCollapse inline 轴，模块不自持过渡", () => {
-    expect(fileView).toContain("YoCollapse");
-    expect(fileView).toContain('axis="inline"');
-    expect(fileView).toContain('flex="hug"');
+  it("由 YoSplitView 统一管理预览主次窗格", () => {
+    expect(fileView).toContain("YoSplitView");
+    expect(fileView).toContain("createFileLayoutStore");
+    expect(fileView).not.toContain("YoCollapse");
     expect(fileView).not.toContain("yohu-recipe-preview");
     expect(fileView).not.toContain("yohu-recipe-rail");
     expect(fileView).not.toContain("preview-collapsed");
@@ -317,15 +318,21 @@ describe("预览栏折叠", () => {
     expect(fileView).not.toContain("closedAttr");
     // 时长曲线归 L1/L3：files.css 一条 transition 都不写。
     expect(filesCss).not.toContain("transition");
-    expect(filesCss).not.toMatch(/\.yohu-files__stage[^}]*grid-template-columns/);
+    expect(filesCss).not.toContain("yohu-files__stage");
   });
 
-  it("锁宽在坞上，窗格不随槽变窄折行", () => {
+  it("拖动分隔线调整预览栏宽度", () => {
+    expect(fileView).toContain("YoSplitView");
+    expect(fileView).toContain('label="调节预览栏宽度"');
+    expect(fileView).toContain("setPreviewWidth");
+    expect(fileView).toContain("previewWidth");
+    expect(filesCss).not.toContain(".yohu-files__preview-resizer");
+    expect(fileView).toContain("FILE_PREVIEW_MAX_WIDTH");
     expect(fileView).toContain("yohu-files__preview-dock");
     expect(filesCss).toMatch(
-      /\.yohu-files__preview-dock\s*\{[^}]*width:\s*calc\(var\(--yohu-layout-page-gap\) \+ var\(--yohu-layout-preview\)\)/,
+      /\.yohu-files__preview-dock\s*\{[^}]*width:\s*100%/,
     );
-    expect(filesCss).toMatch(/\.yohu-files__preview-dock\s*\{[^}]*flex:\s*0 0 auto/);
+    expect(filesCss).toMatch(/\.yohu-files__preview-dock\s*\{[^}]*height:\s*100%/);
     // 面板自己不再锁宽，否则会跟 YoPanel pane 变体的 flex 抢位。
     expect(filesCss).not.toMatch(/\.yohu-files__preview\s*\{/);
   });

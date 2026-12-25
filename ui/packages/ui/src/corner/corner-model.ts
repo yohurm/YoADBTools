@@ -168,8 +168,10 @@ export function cornerEdgeHaloPath(
 }
 
 export function formatCornerCoord(value: number): string {
-  const snapped = Math.round(value * 1000) / 1000;
-  return String(snapped);
+  // 单位方的长面板会把 16px 半径压到 0.0002 左右。三位小数会把
+  // 这些圆角和描边直接量成 0，拖动分栏时就会出现边缘闪烁或消失。
+  const snapped = Math.round(value * 1_000_000) / 1_000_000;
+  return Object.is(snapped, -0) ? "0" : String(snapped);
 }
 
 /** token 半径进单位方。量滞后只偏曲率，不得改盒边。 */
