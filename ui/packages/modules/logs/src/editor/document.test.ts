@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LogLine } from "@yohu/api";
 
+import { LineBoard } from "./board";
 import { LogDocument } from "./document";
 import type { ViewRow } from "../stack";
 import { DEFAULT_LOG_DISPLAY_COLUMNS, defaultFormatOptions } from "./format-columns";
@@ -141,4 +142,28 @@ it("同首尾序号的筛选替换与同序号不同正文都不得复用旧排�
   expect(doc.messages.map(m => m.seq)).toEqual([0, 2, 3]);
   doc.sync([row(0), row(2, { msg: "changed" }), row(3)]);
   expect(doc.messages[1]?.text).toContain("changed");
+});
+
+it("进程列表变化只更新命中 PID 的行，保留无关行和视觉行身份", () => {
+  const doc = new LogDocument();
+  const board = new LineBoard();
+  const opts = { ...options, display: { ...options.display, app: true } };
+  doc.setOptions(opts);
+  doc.sync([row(1), row(2, { pid: 200 }), row(3)]);
+  const original = doc.messages;
+  const before = board.project(original, 80, "clip");
+  for (let i = 0; i < 100; i++) {
+    expect(doc.setOptions({ ...opts, appNames: { [i + 1000]: "other" } })).toBe(false);
+  }
+  expect(doc.messages).toBe(original);
+  expect(doc.setOptions({ ...opts, appNames: { 200: "com.example" } })).toBe(true);
+  const after = board.project(doc.messages, 80, "clip");
+  expect(after[0]).toBe(before[0]);
+  expect(after[1]?.text).toContain("com.example");
+  expect(after[2]).toBe(before[2]);
+  expect(doc.setOptions(opts)).toBe(true);
+  expect(board.project(doc.messages, 80, "clip")[1]?.text).toContain("pid-200");
+  const hidden = { ...opts, display: { ...opts.display, app: false } };
+  doc.setOptions(hidden);
+  expect(doc.setOptions({ ...hidden, appNames: { 200: "com.example" } })).toBe(false);
 });

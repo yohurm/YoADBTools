@@ -38,7 +38,6 @@ export {
   logFieldIsProcess,
   formatLayout,
   formatWraps,
-  appNamesRevision,
   formatOptionsKey,
   formatColCharsKey,
   tagMaxLength,

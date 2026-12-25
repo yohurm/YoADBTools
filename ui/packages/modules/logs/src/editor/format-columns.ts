@@ -135,8 +135,6 @@ export type FormatOptions = {
   layout?: LogLineLayout;
   scheme?: string;
   appNames?: AppNameMap;
-  /** 进程索引版本。变化即令已画行失效重排（默认开应用列时名称晚到必须刷新）。 */
-  appNamesKey?: string;
   /** 列宽覆盖（ch）。缺省走官方 Format.width()；拖宽只加不减官方下限。 */
   colChars?: Partial<Record<LogMetaColKey, number>>;
 };
@@ -177,23 +175,7 @@ function bit(value: boolean): number {
   return Number(value);
 }
 
-/** 进程索引版本：pid→name 摘要。空表返回 ""，供格式键判断已画行是否失效。 */
-export function appNamesRevision(names: AppNameMap | undefined): string {
-  if (!names) {
-    return "";
-  }
-  return Object.keys(names)
-    .map(Number)
-    .sort((a, b) => a - b)
-    .map((pid) => `${pid}:${names[pid]}`)
-    .join(",");
-}
-
-/**
- * 格式键：只含影响**文本内容**的选项。
- * 不含 colChars（列宽是布局瞬态，拖宽不得触发全表重排；提交由 Document 的布局键单独判定）。
- * 含 appNamesKey（进程索引版本，晚到的名称必须使已画行失效）。
- */
+/** 全局格式键。列宽由布局键管理，进程名由文档按行解析。 */
 export function formatOptionsKey(options: FormatOptions): string {
   const d = options.display;
   return [
@@ -208,7 +190,6 @@ export function formatOptionsKey(options: FormatOptions): string {
     bit(d.app),
     bit(d.level),
     options.tagWidthPx,
-    options.appNamesKey ?? "",
   ].join("|");
 }
 

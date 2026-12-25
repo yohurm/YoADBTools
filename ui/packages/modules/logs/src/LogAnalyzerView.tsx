@@ -46,7 +46,6 @@ import {
   DEFAULT_LOG_DISPLAY_COLUMNS,
   EditorView,
   TAG_DEFAULT_WIDTH_PX,
-  appNamesRevision,
   logDocTrackTemplate,
   type EditorViewHandle,
   type FormatOptions,
@@ -272,17 +271,15 @@ export function LogAnalyzerView(props: DeviceSession) {
 
   const displayColumns = (): LogDisplayColumns => displayColumnsOf(props.settings);
 
+  const appNames = createMemo(() => displayColumns().app ? logStore.appNamesOf(windowSerial()) : undefined);
   const formatOpts = createMemo((): FormatOptions => {
-    const serial = windowSerial();
-    const appNames = logStore.appNamesOf(serial);
     return {
       display: displayColumns(),
       tagWidthPx: TAG_DEFAULT_WIDTH_PX,
       timeFormat: props.settings.log_time_format,
       layout: props.settings.log_line_layout,
       scheme: props.settings.log_color_scheme,
-      appNames,
-      appNamesKey: appNamesRevision(appNames),
+      appNames: appNames(),
       colChars: committedCols(logStore.state.activeSessionId),
     };
   });

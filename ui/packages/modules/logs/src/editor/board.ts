@@ -190,6 +190,12 @@ function headOverlap(prev: readonly DocMessage[], next: readonly DocMessage[]): 
   return findHeadOverlap(prev, next, (message) => message.seq);
 }
 
+/** 名称补齐可能只改中间一行，首尾相同不足以证明整段可复用。 */
+function sameMessages(prev: readonly DocMessage[], next: readonly DocMessage[], start: number, count: number): boolean {
+  for (let i = 0; i < count; i++) if (prev[start + i] !== next[i]) return false;
+  return true;
+}
+
 export class LineBoard {
   private messages: readonly DocMessage[] | null = null;
   private rowChars = -1;
@@ -197,6 +203,17 @@ export class LineBoard {
   private items: VisualLine[] = EMPTY_VISUAL;
   private maxCharsValue = 0;
   private maxColumnsValue = 0;
+  // 按不可变消息复用排版结果。已淘汰的消息不在这里延长生命周期。
+  private projected = new WeakMap<DocMessage, VisualLine[]>();
+
+  private linesOf(message: DocMessage): VisualLine[] {
+    let lines = this.projected.get(message);
+    if (!lines) {
+      lines = projectMessage(message, this.rowChars, this.layout);
+      this.projected.set(message, lines);
+    }
+    return lines;
+  }
 
   /** 文档最长可视行宽（运行最大值，增删增量维护，不每次扫全表）。 */
   maxChars(): number {
@@ -216,6 +233,7 @@ export class LineBoard {
     if (widthKey !== this.rowChars || layout !== this.layout) {
       this.rowChars = widthKey;
       this.layout = layout;
+      this.projected = new WeakMap();
       this.messages = null;
     }
     if (messages === this.messages) {
@@ -236,7 +254,7 @@ export class LineBoard {
         evicted >= 0 &&
         keep > 0 &&
         keep <= messages.length &&
-        prev[evicted] === messages[0] && prev[prev.length - 1] === messages[keep - 1]
+        sameMessages(prev, messages, evicted, keep)
       ) {
         const removeCount = evicted > 0 ? this.countVisual(prev, evicted) : 0;
         const removedLines = evicted > 0 ? this.items.slice(0, removeCount) : EMPTY_VISUAL;
@@ -249,7 +267,7 @@ export class LineBoard {
           this.refreshMaxAfterDrop(removedLines, oldMax, oldMaxColumns);
           return this.items;
         }
-        const tail = messages.slice(keep).flatMap((row) => projectMessage(row, this.rowChars, this.layout));
+        const tail = messages.slice(keep).flatMap((row) => this.linesOf(row));
         this.items = evicted > 0 ? keptItems.concat(tail) : extendStored(this.items, EMPTY_VISUAL, tail);
         this.messages = messages;
         this.refreshMaxAfterDrop(removedLines, oldMax, oldMaxColumns);
@@ -258,7 +276,7 @@ export class LineBoard {
         return this.items;
       }
     }
-    this.items = messages.flatMap((row) => projectMessage(row, this.rowChars, this.layout));
+    this.items = messages.flatMap((row) => this.linesOf(row));
     this.messages = messages;
     this.maxCharsValue = maxCharsOf(this.items);
     this.maxColumnsValue = documentMaxColumns(this.items);

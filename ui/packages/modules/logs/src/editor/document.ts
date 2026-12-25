@@ -7,6 +7,7 @@
 
 import {
   formatColCharsKey,
+  formatMessage,
   formatMessages,
   formatOptionsKey,
   type ContentBar,
@@ -103,10 +104,25 @@ export class LogDocument {
   setOptions(next: FormatOptions): boolean {
     const key = formatOptionsKey(next);
     const colKey = formatColCharsKey(next);
-    if (this.opts && key === this.key) {
+    const prev = this.opts;
+    if (prev && key === this.key) {
       this.opts = next;
       if (colKey === this.colKey) {
-        return false;
+        if (!next.display.app || prev.appNames === next.appNames) return false;
+        // ps 快照包含临时进程。只有本页用到的 PID 名称改变时才重排对应消息。
+        let updated: DocMessage[] | undefined;
+        for (let i = 0; i < this.source.length; i++) {
+          const row = this.source[i]!;
+          const { pid, level } = row.line;
+          if (level === "?" || prev.appNames?.[pid] === next.appNames?.[pid]) continue;
+          const formatted = formatMessage(row.line, next);
+          if (formatted.text === this.items[i]!.text) continue;
+          updated ??= this.items.slice();
+          updated[i] = toDocMessage(row, formatted);
+        }
+        if (!updated) return false;
+        this.items = updated;
+        return true;
       }
       // 列宽提交（拖宽抬起）只重排一次；拖动过程不写 colChars。
       this.colKey = colKey;

@@ -1,5 +1,4 @@
 export {
-  appNamesRevision,
   DEFAULT_LOG_DISPLAY_COLUMNS,
   formatColumns,
   formatLayout,
