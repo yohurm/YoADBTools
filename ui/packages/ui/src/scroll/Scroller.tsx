@@ -122,7 +122,7 @@ export function YoScroller(props: YoScrollerProps): JSX.Element {
     traveling();
     extent()?.block;
     extent()?.inline;
-    binder.sync();
+    binder.syncExtent();
   });
 
   function releaseScroller(): void {

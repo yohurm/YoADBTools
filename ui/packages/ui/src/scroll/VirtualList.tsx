@@ -447,8 +447,8 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
   const frameHeightMemo = createMemo(() => frameHeight());
 
   createEffect(() => {
-    void extentBlockMemo();
-    void contentInline();
+    void viewportHeight();
+    void viewWidth();
     const api = scrollerHandle;
     if (!api) return;
     queueMicrotask(() => api.sync());
