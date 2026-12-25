@@ -229,9 +229,10 @@ pub async fn export(state: &AppState, req: ExportRequest) -> Result<ExportResult
     let filter = req.filter;
     let dest = req.path;
     let result = tokio::task::spawn_blocking(move || {
-        LogExporter::export(
+        LogExporter::export_source(
             &rings,
             &serial,
+            req.snapshot_id,
             from_seq,
             &filter,
             dest.as_deref().map(Path::new),

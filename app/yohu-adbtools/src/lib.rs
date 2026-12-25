@@ -426,6 +426,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::log::log_clear_device,
             commands::log::log_range,
             commands::log::log_query,
+            commands::log::log_freeze,
+            commands::log::log_release,
             commands::log::log_export,
             commands::log::log_process_snapshot,
             commands::log::log_package_snapshot,

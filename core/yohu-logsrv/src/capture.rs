@@ -14,8 +14,7 @@ use crate::ring_store::RingStore;
 use crate::slots::CaptureSlots;
 use yohu_adb::AdbClient;
 use yohu_protocol::{
-    CaptureStart, CaptureStatus, LogLine, LogQueryDirection, LogQueryPage, LogQueryRequest,
-    ProcessEntry,
+    CaptureStart, CaptureStatus, LogLine, LogQueryPage, LogQueryRequest, ProcessEntry,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -143,23 +142,16 @@ impl CaptureService {
 
     /// core 侧过滤分页（ADR-v6-050）：UI 只持视口，过滤与分页在 core 执行。
     pub fn query(&self, req: LogQueryRequest) -> LogQueryPage {
-        let (first, last) = self.rings.bounds(&req.serial);
-        let ring_empty = self.rings.is_empty(&req.serial);
-        let (lines, has_more) = self.rings.query(
-            &req.serial,
-            &req.filter,
-            req.from_seq,
-            req.to_seq.min(last),
-            req.limit as usize,
-            req.direction == LogQueryDirection::Backward,
-        );
+        if let Some(source) = self.rings.source(&req.serial, req.snapshot_id) {
+            return source.page(req);
+        }
         LogQueryPage {
             serial: req.serial,
-            lines,
-            has_more,
-            ring_empty,
-            ring_first_seq: first,
-            ring_last_seq: last,
+            lines: vec![],
+            has_more: false,
+            ring_empty: true,
+            ring_first_seq: 0,
+            ring_last_seq: 0,
         }
     }
 }

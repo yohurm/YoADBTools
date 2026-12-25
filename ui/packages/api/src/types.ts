@@ -65,6 +65,7 @@ export type LogQueryDirection = "forward" | "backward";
 
 /** core 侧过滤分页请求：UI 只持视口，过滤/分页在 core 执行。 */
 export interface LogQueryRequest {
+  snapshot_id?: number;
   serial: string;
   filter: LogFilter;
   from_seq: number;
@@ -549,6 +550,7 @@ export interface AdbExecRequest {
 }
 
 export interface ExportRequest {
+  snapshot_id?: number;
   serial: string;
   from_seq: number;
   filter: LogFilter;

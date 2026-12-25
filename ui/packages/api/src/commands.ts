@@ -176,6 +176,8 @@ export const logClearDevice = (serial: string) =>
 export const logRange = (req: LogRangeRequest) => invoke<ArrayBuffer>("log.range", { req });
 
 /** core 侧过滤分页（ADR-v6-050）。 */
+export const logFreeze = (serial: string) => invoke<number | null>("log.freeze", { serial });
+export const logRelease = (snapshotId: number) => invoke<void>("log.release", { snapshotId });
 export const logQuery = (req: LogQueryRequest) => invoke<LogQueryPage>("log.query", { req });
 
 

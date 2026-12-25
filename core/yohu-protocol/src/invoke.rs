@@ -18,6 +18,9 @@ pub struct AdbExecRequest {
 /// `log.export` 请求：当前窗口过滤条件下的环快照，写一份 txt。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportRequest {
+    /// 停止后的只读历史。省略时读设备实时环。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<u64>,
     pub serial: String,
     /// 本窗口起始序号（从未开始采集的窗口不得导出）
     pub from_seq: u64,

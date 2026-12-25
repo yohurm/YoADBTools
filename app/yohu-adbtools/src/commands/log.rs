@@ -97,6 +97,26 @@ pub async fn log_query(
         .map_err(crate::ipc_map::ipc_log_read)
 }
 
+/// 保留停止时的设备历史，供该窗口后续检索及导出。
+#[tauri::command(rename = "log.freeze")]
+pub async fn log_freeze(
+    state: State<'_, AppState>,
+    serial: String,
+) -> Result<Option<u64>, IpcError> {
+    let rings = state.services.capture.ring_store().clone();
+    tokio::task::spawn_blocking(move || rings.freeze(&serial))
+        .await
+        .map_err(|_| crate::ipc_map::ipc_log_read(crate::log_reads::ReadError::Failed))
+}
+
+#[tauri::command(rename = "log.release")]
+pub async fn log_release(state: State<'_, AppState>, snapshot_id: u64) -> Result<(), IpcError> {
+    let rings = state.services.capture.ring_store().clone();
+    tokio::task::spawn_blocking(move || rings.release(snapshot_id))
+        .await
+        .map_err(|_| crate::ipc_map::ipc_log_read(crate::log_reads::ReadError::Failed))
+}
+
 /// 导出环快照。`ExportResult.lines` 是过滤后实际写出的条数，原样回给调用方提示。
 #[tauri::command(rename = "log.export")]
 pub async fn log_export(
