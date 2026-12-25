@@ -132,3 +132,13 @@ describe("LogDocument", () => {
     expect(performance.now() - t0).toBeLessThan(2);
   });
 });
+
+it("同首尾序号的筛选替换与同序号不同正文都不得复用旧排版", () => {
+  const doc = new LogDocument();
+  doc.setOptions(options);
+  doc.sync([row(0), row(1), row(3)]);
+  doc.sync([row(0), row(2), row(3)]);
+  expect(doc.messages.map(m => m.seq)).toEqual([0, 2, 3]);
+  doc.sync([row(0), row(2, { msg: "changed" }), row(3)]);
+  expect(doc.messages[1]?.text).toContain("changed");
+});

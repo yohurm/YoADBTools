@@ -79,7 +79,7 @@ function syncDiff(prev: readonly ViewRow[], next: readonly ViewRow[]): SyncDiff 
   if (keep > next.length) {
     return null;
   }
-  if (keep > 0 && prev[prev.length - 1]!.line.seq !== next[keep - 1]!.line.seq) {
+  if (keep > 0 && (prev[evicted] !== next[0] || prev[prev.length - 1] !== next[keep - 1])) {
     return null;
   }
   return { evicted, tailStart: keep };
@@ -188,15 +188,14 @@ export class LogDocument {
       return this.reload(rows);
     }
     const { evicted, tailStart } = diff;
-    if (evicted > 0) {
-      this.evictFront(evicted);
-    }
-    const tail = rows.slice(tailStart);
-    if (tail.length > 0) {
-      this.append(tail);
-    }
+    // source 已是完整只读页，直接接管。只格式化新尾，避免先裁再拼两份临时文档。
     this.source = rows;
-    return evicted > 0 || tail.length > 0;
+    if (!evicted && tailStart === rows.length) return false;
+    const fresh = paintRows(rows.slice(tailStart), this.opts);
+    const messages = this.items.slice(evicted);
+    messages.push(...fresh);
+    this.items = messages;
+    return true;
   }
 
   clear(): void {

@@ -1,3 +1,4 @@
+import { isHistory } from "./stream/reading";
 /**
  * 设备桶投影：世代 / 溢出 / 进程索引 / 已安装包名。
  * 模型与读写都在此单源；workspace / capture 只调用，View 只经 store 选择器消费。
@@ -120,7 +121,7 @@ function writeBinding(
   setState("sessions", idx, { binding });
 }
 
-/** 包名窗口按该设备进程索引重绑 PID；采集中的窗口补页由 catchUpSession 交回 panel 层。 */
+/** 包名窗口按该设备进程索引重绑 PID；仅在 PID 集合变化时通知阅读器。 */
 export function bindPackageSessions(
   state: LogUiState,
   setState: SetStoreFunction<LogUiState>,
@@ -132,7 +133,10 @@ export function bindPackageSessions(
   state.sessions.forEach((session, idx) => {
     if (!scopeIsPackage(session.scope)) return;
     if (sessionOffSerial(session, serial)) return;
+    if (isHistory(session.mode) && !session.starting) return;
     const binding = rebindPids(session.binding, index, session.scope.pkg, session.scope.includeChild);
+    const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((pid, i) => pid === b[i]);
+    if (same(binding.current, session.binding.current) && same(binding.history, session.binding.history)) return;
     writeBinding(setState, idx, binding);
     if (sessionCaptureIsLive(session) && !session.paused) {
       catchUpSession(session.id);

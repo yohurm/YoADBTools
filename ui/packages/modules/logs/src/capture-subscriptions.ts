@@ -1,9 +1,4 @@
-/**
- * 采集事件订阅：settings 变更 / 命中扇出 / 溢出回补 / 进程索引 / 世代状态 / 掉线。
- * 只做「事件 → 调用编排与投影」；不持有 DOM 生命周期（窗口可见性由 View 调 store 动作）。
- * 命中空洞的判定与补页归文档状态机（`stream/log-window-reducer::applyAppend.gap`）与
- * 投影装配（`panel-projection.appendToSession`），本层只转发事件，不再自行判断连续性。
- */
+/** 订阅只转发设备事件。是否读取由会话阅读器根据当前意图决定。 */
 
 import type { SetStoreFunction } from "solid-js/store";
 import {
@@ -26,12 +21,10 @@ import {
 import type { LogUiState } from "./log-model";
 import { sessionCaptureIsLive } from "./session-chrome";
 import type { CaptureOrchestratorApi } from "./capture-orchestrator";
-import type { ViewportPageApi } from "./viewport-page";
 import type { WorkspaceApi } from "./workspace";
 
 export type CaptureSubscriptionsDeps = {
   workspace: WorkspaceApi;
-  viewport: ViewportPageApi;
   orchestrator: CaptureOrchestratorApi;
   setBufferCapacity: (capacity: number) => void;
 };
@@ -45,12 +38,12 @@ export function createCaptureSubscriptions(
   setState: SetStoreFunction<LogUiState>,
   deps: CaptureSubscriptionsDeps,
 ): CaptureSubscriptionsApi {
-  const { workspace, viewport, orchestrator } = deps;
+  const { workspace, orchestrator } = deps;
   const pending: Promise<() => void>[] = [];
 
-  const liveWindowSessions = (serial: string) =>
+  const trackedWindowSessions = (serial: string) =>
     state.sessions.filter(
-      (s) => s.serial === serial && sessionCaptureIsLive(s) && !s.paused && s.fromSeq >= 0,
+      (s) => s.serial === serial && sessionCaptureIsLive(s) && s.fromSeq >= 0,
     );
 
   function onIndex(snapshot: {
@@ -92,9 +85,8 @@ export function createCaptureSubscriptions(
   );
   watch(
     onLogAppended((e) => {
-      // 水位前进：该设备每个在采窗口各自向 core 追一页（core 侧过滤，UI 只持视口）。
-      for (const session of liveWindowSessions(e.serial)) {
-        void viewport.catchUp(session.id);
+      for (const session of trackedWindowSessions(e.serial)) {
+        workspace.reader.signal(session.id, e.last_seq);
       }
     }),
   );

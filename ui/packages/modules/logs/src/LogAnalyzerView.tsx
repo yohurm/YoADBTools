@@ -1,3 +1,4 @@
+import { pinsEnd } from "./stream/reading";
 /**
  * 日志分析页壳：设备绑定、页眉、Tab、列表框、导出与对话框。
  * 清单走 editor/{format,document,view}；过滤条 / 复制手势 / 复制编舞 / 导出动作 / 视口测量分文件。
@@ -53,7 +54,6 @@ import {
   type LogMetaColKey,
 } from "./editor";
 import { createExportAction } from "./export-action";
-import { effectiveFollowing } from "./panel";
 import {
   LOGS_KEY_BINDINGS,
   LOGS_LIST_SELECTOR,
@@ -116,7 +116,7 @@ function tabTitle(session: LogSessionState): string {
   return short ? `${session.title} · ${short}` : session.title;
 }
 
-function SessionEmpty(props: { session: LogSessionState; canStart: boolean; onStart: () => void }) {
+function SessionEmpty(props: { session: LogSessionState; canStart: boolean; clearsDevice: boolean; onStart: () => void }) {
   const filterActive = (): boolean =>
     props.session.levels.length > 0 || tagFilterActive(props.session.tagContains) || props.session.keyword.length > 0;
   const empty = (): ReturnType<typeof sessionEmptyView> =>
@@ -134,7 +134,7 @@ function SessionEmpty(props: { session: LogSessionState; canStart: boolean; onSt
               <Show when={empty().action}>
                 {(label) => (
                   <YoButton disabled={!props.canStart} onClick={() => props.onStart()}>
-                    {label()}
+                    {props.clearsDevice ? "清空设备日志并开始" : label()}
                   </YoButton>
                 )}
               </Show>
@@ -256,6 +256,9 @@ export function LogAnalyzerView(props: DeviceSession) {
     toaster.show(message, "success");
   };
 
+  const clearsDevice = () => props.settings.clear_device_on_start &&
+    !logStore.state.sessions.some((s) => s.serial === windowSerial() && s.capturing);
+
   const beginCapture = (): void => {
     if (!windowHasSerial()) {
       toaster.show("请先选择设备", "info");
@@ -294,7 +297,7 @@ export function LogAnalyzerView(props: DeviceSession) {
     const id = logStore.state.activeSessionId;
     if (id === null) return;
     const session = sessionById(id);
-    if (session && sessionCaptureIsLive(session)) logStore.setPaused(id, !session.paused);
+    if (session && sessionCaptureIsLive(session)) void logStore.setPaused(id, !session.paused).catch(showErrorText);
   };
 
   const copy = createCopyController({
@@ -420,7 +423,7 @@ export function LogAnalyzerView(props: DeviceSession) {
             beginCapture();
           }}
         >
-          {sessionCaptureButton(capturePhase())}
+          {capturePhase() === "stopped" && clearsDevice() ? "清空设备日志并开始" : sessionCaptureButton(capturePhase())}
         </YoButton>
       );
     }
@@ -447,7 +450,7 @@ export function LogAnalyzerView(props: DeviceSession) {
         <YoButton
           buttonStyle="normal"
           tone="neutral"
-          onClick={() => void logStore.clearDevice()}
+          onClick={() => void logStore.clearDevice().catch(showErrorText)}
           disabled={!windowHasSerial()}
         >
           清设备缓冲
@@ -520,6 +523,7 @@ export function LogAnalyzerView(props: DeviceSession) {
             <YoPanel variant="pane" overflow="hidden">
               <LogFilterBar
                 session={live()}
+                onFilter={(patch) => void logStore.patchFilter(session.id, patch).catch(showErrorText)}
                 keywordRef={(el) => {
                   keywordRef = el;
                 }}
@@ -572,26 +576,18 @@ export function LogAnalyzerView(props: DeviceSession) {
                     itemHeight={dataRowHeight()}
                     onInlineScroll={setHeadShift}
                     keyword={() => live().keyword}
-                    // 有效跟滚单源在 store（`effectiveFollowing` 已含暂停维度）：
-                    // 这里把合成值当 `following` 传，`paused` 恒 false，
-                    // 使 editor 侧 `following && !paused` 成为恒等，不再叠第二层布尔。
-                    following={() => effectiveFollowing(live().following, live().paused)}
-                    paused={() => false}
-                    docShift={() => live().docShift}
+                    following={() => pinsEnd(live().mode)}
                     documentRef={(doc) => {
                       activeDoc = doc;
                     }}
                     viewRef={(handle) => {
                       viewHandle = handle;
                     }}
+                    onRead={() => logStore.detachFollow(session.id)}
                     onAtBottomChange={(atBottom) => {
                       if (atBottom) {
-                        // 先把本地窗口尾部之后的页补齐，再恢复跟滚。两条请求并发时，
-                        // catchUp 可能以旧游标取页，导致向下滚动后漏掉中间窗口。
-                        void logStore
-                          .loadNewer(session.id)
-                          .then(() => logStore.resumeFollow(session.id))
-                          .catch(showErrorText);
+                        if (live().hasNewer) void logStore.loadNewer(session.id).catch(showErrorText);
+                        else void logStore.resumeFollow(session.id).catch(showErrorText);
                       } else {
                         logStore.detachFollow(session.id);
                       }
@@ -622,15 +618,16 @@ export function LogAnalyzerView(props: DeviceSession) {
                     <SessionEmpty
                       session={live()}
                       canStart={windowHasSerial()}
+                      clearsDevice={clearsDevice()}
                       onStart={beginCapture}
                     />
                   </Show>
                 </div>
                 </YoColFrame>
-                <Show when={live().pendingCount > 0}>
+                <Show when={live().mode === "reading" || (live().mode === "history" && (live().hasNewer || live().pendingCount > 0))}>
                   <div class="yohu-logs__pending">
-                    <YoButton buttonStyle="normal" tone="neutral" onClick={() => logStore.resumeFollow(session.id)}>
-                      {live().pendingCount} 条新日志
+                    <YoButton buttonStyle="normal" tone="neutral" onClick={() => void logStore.resumeFollow(session.id).catch(showErrorText)}>
+                      {live().pendingCount > 0 ? `设备新增 ${live().pendingCount} 条 · 查看最新` : "回到底部"}
                     </YoButton>
                   </div>
                 </Show>

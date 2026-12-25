@@ -3,23 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { LogLine } from "@yohu/api";
 
 import {
-  applyAppend,
-  canFreezeFollow,
-  EMPTY_VIEW_ROWS,
-  effectiveFollowing,
-  freezePoint,
-  isFreshLine,
-  keepMatching,
-  lastSeqOf,
-  nextDiscardFromSeq,
-  panelFollows,
-  panelFromLines,
-  captureStarted,
-  seqBefore,
-  signalCountOf,
-  trimRows,
+  appendWindow, prependWindow, replaceWindow, EMPTY_VIEW_ROWS, nextDiscardFromSeq, captureStarted,
+  panelFromLines, signalCountOf, trimRows,
 } from "./panel";
-import type { SessionFilter } from "./filter";
 import { collapseStack } from "./stack";
 import { EXPORT_NEEDS_CAPTURE, sessionHasCapture } from "./workspace";
 
@@ -34,37 +20,7 @@ const line = (seq: number, over: Partial<LogLine> = {}): LogLine => ({
   ...over,
 });
 
-const all: SessionFilter = {
-  levels: [],
-  tagContains: "",
-  keyword: "",
-  scope: { kind: "all" },
-  pidSet: [],
-};
-
 describe("panel 游标", () => {
-  it("seqBefore / lastSeqOf / isFreshLine", () => {
-    expect(seqBefore(0)).toBe(-1);
-    expect(seqBefore(-1)).toBe(-1);
-    expect(lastSeqOf([], 0)).toBe(-1);
-    expect(lastSeqOf([], -1)).toBe(-1);
-    expect(lastSeqOf(collapseStack([line(4)]), 0)).toBe(4);
-    expect(isFreshLine(0, -1, 0)).toBe(true);
-    expect(isFreshLine(0, 0, 0)).toBe(false);
-    expect(canFreezeFollow([])).toBe(false);
-    expect(canFreezeFollow(collapseStack([line(0)]))).toBe(true);
-    expect(panelFollows(false, [])).toBe(true);
-    expect(panelFollows(true, [])).toBe(true);
-    expect(panelFollows(false, collapseStack([line(0)]))).toBe(false);
-    expect(isFreshLine(1, 0, 2)).toBe(false);
-    expect(freezePoint(null, 7)).toBe(7);
-    expect(freezePoint(3, 7)).toBe(7);
-    expect(freezePoint(9, 7)).toBe(9);
-    expect(effectiveFollowing(true, false)).toBe(true);
-    expect(effectiveFollowing(true, true)).toBe(false);
-    expect(effectiveFollowing(false, false)).toBe(false);
-  });
-
   it("清空把 fromSeq 推过已见与镜像末 seq", () => {
     expect(nextDiscardFromSeq(0, 4, 9)).toBe(10);
     expect(nextDiscardFromSeq(0, undefined, 9)).toBe(10);
@@ -78,152 +34,42 @@ describe("panel 选择", () => {
     const rows = collapseStack([line(0), line(1), line(2)]);
     expect(trimRows(rows, 2).map((r) => r.line.seq)).toEqual([1, 2]);
     expect(trimRows(rows, 10)).toBe(rows);
-    expect(
-      applyAppend({
-        visible: rows,
-        lines: [],
-        fromSeq: 0,
-        following: true,
-        frozenThroughSeq: null,
-        paused: false,
-        filter: all,
-        cap: 10,
-        pendingCount: 3,
-      })?.visible,
-    ).toBe(rows);
-    expect(
-      applyAppend({
-        visible: rows,
-        lines: [],
-        fromSeq: 0,
-        following: true,
-        frozenThroughSeq: null,
-        paused: false,
-        filter: all,
-        cap: 10,
-        pendingCount: 0,
-      }),
-    ).toBeNull();
+    expect(panelFromLines([], 10)).toBe(EMPTY_VIEW_ROWS);
   });
 
-  it("keepMatching 从已有面板筛选，不依赖镜像", () => {
-    const rows = collapseStack([line(0, { level: "I" }), line(1, { level: "E" })]);
-    expect(keepMatching(rows, { ...all, levels: ["E"] }).map((l) => l.seq)).toEqual([1]);
+  it("多次前插累计偏移并限制尾部，向下分页恢复中间行", () => {
+    const initial = replaceWindow(panelFromLines([line(3), line(4), line(5)], 3));
+    const first = prependWindow(initial, [line(2)], 3);
+    const second = prependWindow(first, [line(1)], 3);
+    expect(second.docShift).toBe(-2);
+    expect(second.hasNewer).toBe(true);
+    expect(second.visible.map(r => r.line.seq)).toEqual([1, 2, 3]);
+    const next = appendWindow(second, [line(4)], 3, true);
+    expect(next.visible.map(r => r.line.seq)).toEqual([2, 3, 4]);
+    expect(next.docShift).toBe(-1);
   });
 
-  it("空投影同一引用", () => {
-    expect(panelFromLines([], 8)).toBe(EMPTY_VIEW_ROWS);
-    expect(panelFromLines([], 100)).toBe(EMPTY_VIEW_ROWS);
-  });
-});
-
-describe("applyAppend", () => {
-  it("跟滚追加并按容量裁剪", () => {
-    const next = applyAppend({
-      visible: collapseStack([line(0)]),
-      lines: [line(1), line(2)],
-      fromSeq: 0,
-      following: true,
-      frozenThroughSeq: null,
-      paused: false,
-      filter: all,
-      cap: 2,
-      pendingCount: 0,
-    });
-    expect(next?.visible.map((r) => r.line.seq)).toEqual([1, 2]);
-    expect(next?.pendingCount).toBe(0);
+  it("跨批次合并堆栈帧并保留未变行身份", () => {
+    const current = replaceWindow(panelFromLines([line(0), line(1, { msg: "at a()" })], 10));
+    const next = appendWindow(current, [line(2, { msg: "at b()" }), line(3)], 10);
+    expect(next.visible[0]).toBe(current.visible[0]);
+    expect(next.visible[1]?.collapsedAfter).toBe(1);
+    expect(next.visible.map(r => r.line.seq)).toEqual([0, 1, 3]);
   });
 
-  it("空面板即使未跟滚也入镜，避免 pending 与等待空态并存", () => {
-    const next = applyAppend({
-      visible: [],
-      lines: [line(0), line(1)],
-      fromSeq: 0,
-      following: false,
-      frozenThroughSeq: null,
-      paused: false,
-      filter: all,
-      cap: 100,
-      pendingCount: 8,
-    });
-    expect(next?.visible.map((r) => r.line.seq)).toEqual([0, 1]);
-    expect(next?.pendingCount).toBe(0);
-  });
-
-  it("未跟滚仍写入文档并累计 pending", () => {
-    const next = applyAppend({
-      visible: collapseStack([line(0)]),
-      lines: [line(1)],
-      fromSeq: 0,
-      following: false,
-      frozenThroughSeq: 0,
-      paused: false,
-      filter: all,
-      cap: 100,
-      pendingCount: 2,
-    });
-    expect(next?.visible.map((r) => r.line.seq)).toEqual([0, 1]);
-    expect(next?.pendingCount).toBe(3);
-  });
-
-  it("冻结点之前的回补不入 pending，只有冻结点之后新到的才计数", () => {
-    const next = applyAppend({
-      visible: collapseStack([line(0)]),
-      lines: [line(1), line(2), line(5)],
-      fromSeq: 0,
-      following: false,
-      frozenThroughSeq: 2,
-      paused: false,
-      filter: all,
-      cap: 100,
-      pendingCount: 4,
-    });
-    expect(next?.visible.map((r) => r.line.seq)).toEqual([0, 1, 2, 5]);
-    expect(next?.pendingCount).toBe(5);
-  });
-
-  it("暂停或未订阅不写面板", () => {
-    expect(
-      applyAppend({
-        visible: [],
-        lines: [line(0)],
-        fromSeq: 0,
-        following: true,
-        frozenThroughSeq: null,
-        paused: true,
-        filter: all,
-        cap: 100,
-        pendingCount: 0,
-      }),
-    ).toBeNull();
-    expect(
-      applyAppend({
-        visible: [],
-        lines: [line(0)],
-        fromSeq: -1,
-        following: true,
-        frozenThroughSeq: null,
-        paused: false,
-        filter: all,
-        cap: 100,
-        pendingCount: 0,
-      }),
-    ).toBeNull();
-  });
-
-  it("清空后的游标拒绝旧 seq", () => {
-    const next = applyAppend({
-      visible: [],
-      lines: [line(0), line(1), line(5)],
-      fromSeq: 5,
-      following: true,
-      frozenThroughSeq: null,
-      paused: false,
-      filter: all,
-      cap: 100,
-      pendingCount: 0,
-    });
-    expect(next?.visible.map((r) => r.line.seq)).toEqual([5]);
+  it("持续写入 10 万行，信号计数与有界文档一致，未变的行不重新构造", () => {
+    let doc = replaceWindow(EMPTY_VIEW_ROWS);
+    for (let seq = 0; seq < 100000; seq += 100) {
+      const prev = doc;
+      const batch = Array.from({ length: 100 }, (_, i) =>
+        line(seq + i, i === 1 ? { level: "E", tag: "AndroidRuntime", msg: "FATAL EXCEPTION: main" } : {}));
+      doc = appendWindow(doc, batch, 2000);
+      if (prev.visible.length === 2000 && prev.visible[100] !== doc.visible[0]) throw Error("重建了未变行");
+      if (doc.signalCount !== signalCountOf(doc.visible)) throw Error("信号计数漂移");
+    }
+    expect(doc.signalCount).toBe(20);
+    expect(doc.visible).toHaveLength(2000);
+    expect(doc.docShift).toBe(98000);
   });
 });
 

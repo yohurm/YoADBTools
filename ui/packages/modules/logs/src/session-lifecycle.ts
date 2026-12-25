@@ -1,13 +1,14 @@
 /**
  * 会话生命周期与唯一会话查找：ensure / create / close / closeOthers / setActive / rename / duplicate。
  * 会话查找（sessionIndex / sessionMissing / sessionAt / sessionById）只在此单源，其余层引用同一份。
- * `fromSeq` 只在这里写初值（`SESSION_NEVER_STARTED`）；运行期转移全在 `follow-state`。
+ * `fromSeq` 只在这里写初值（`SESSION_NEVER_STARTED`）；运行期转移全在 `session-reader`。
  */
 
 import type { SetStoreFunction } from "solid-js/store";
 import { copyBinding, emptyBinding, rebindPids } from "@yohu/api";
 import { trimmedTextPresent } from "@yohu/ui";
 
+import { isFollowing, isPaused } from "./stream/reading";
 import { processIndexOf } from "./device-projection";
 import { scopeIsPackage, type SessionScope } from "./filter";
 import { SYSTEM_SESSION_TITLE, type LogSessionState, type LogUiState } from "./log-model";
@@ -56,14 +57,17 @@ export function makeSession(
     levels: [],
     tagContains: "",
     keyword: "",
-    paused: false,
-    following: true,
+    mode: "tail",
+    get paused() { return isPaused(this.mode); },
+    get following() { return isFollowing(this.mode); },
     frozenThroughSeq: null,
     pendingCount: 0,
     signalCount: 0,
     visible: EMPTY_VIEW_ROWS,
     docShift: 0,
     lastSeenSeq: SESSION_NEVER_STARTED,
+    hasNewer: false,
+    remoteLastSeq: SESSION_NEVER_STARTED,
     binding: emptyBinding(),
     colChars: {},
     headShift: 0,

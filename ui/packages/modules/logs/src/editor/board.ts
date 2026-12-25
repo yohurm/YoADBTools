@@ -236,7 +236,7 @@ export class LineBoard {
         evicted >= 0 &&
         keep > 0 &&
         keep <= messages.length &&
-        prev[prev.length - 1]!.seq === messages[keep - 1]!.seq
+        prev[evicted] === messages[0] && prev[prev.length - 1] === messages[keep - 1]
       ) {
         const removeCount = evicted > 0 ? this.countVisual(prev, evicted) : 0;
         const removedLines = evicted > 0 ? this.items.slice(0, removeCount) : EMPTY_VISUAL;
