@@ -203,7 +203,8 @@ mod tests {
         let files = [
             include_str!("state/mod.rs"),
             include_str!("device_catalog.rs"),
-        ];
+        ]
+        .map(|src| src.replace("\r\n", "\n"));
         assert_eq!(files[0].matches(owner_line).count(), 1);
         assert_eq!(files[1].matches(owner_line).count(), 0);
         for src in files {

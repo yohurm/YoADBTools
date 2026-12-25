@@ -212,7 +212,8 @@ mod tests {
             include_str!("library_store.rs"),
             include_str!("terminal_eval.rs"),
             include_str!("group_runs.rs"),
-        ];
+        ]
+        .map(|src| src.replace("\r\n", "\n"));
         assert_eq!(files[0].matches(owner_line).count(), 1);
         assert_eq!(files[1].matches(owner_line).count(), 0);
         assert_eq!(files[2].matches(owner_line).count(), 0);
