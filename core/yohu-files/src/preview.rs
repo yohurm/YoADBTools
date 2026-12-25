@@ -389,20 +389,16 @@ fn classify_name(name: &str) -> (PreviewKind, Option<String>, Option<PreviewText
         .unwrap_or_default()
         .to_ascii_lowercase();
     let text = match extension.as_str() {
-        "txt" | "log" | "csv" => {
-            Some(("text/plain", PreviewTextFormat::Plain))
-        }
+        "txt" | "log" | "csv" => Some(("text/plain", PreviewTextFormat::Plain)),
         "md" | "markdown" => Some(("text/markdown", PreviewTextFormat::Markdown)),
         "html" | "htm" => Some(("text/html", PreviewTextFormat::Html)),
         "xml" => Some(("application/xml", PreviewTextFormat::Xml)),
         "json" => Some(("application/json", PreviewTextFormat::Code)),
         "yaml" | "yml" => Some(("application/yaml", PreviewTextFormat::Code)),
-        "ini" | "cfg" | "conf" | "properties" => {
-            Some(("text/plain", PreviewTextFormat::Code))
-        }
+        "ini" | "cfg" | "conf" | "properties" => Some(("text/plain", PreviewTextFormat::Code)),
         "rs" | "ts" | "tsx" | "js" | "jsx" | "css" | "scss" | "less" | "toml" | "sh" | "bat"
-        | "ps1" | "py" | "rb" | "go" | "java" | "kt" | "c" | "h" | "cpp" | "hpp" | "cs"
-        | "php" | "sql" | "swift" | "lua" | "pl" | "r" | "vb" | "mdx" => {
+        | "ps1" | "py" | "rb" | "go" | "java" | "kt" | "c" | "h" | "cpp" | "hpp" | "cs" | "php"
+        | "sql" | "swift" | "lua" | "pl" | "r" | "vb" | "mdx" => {
             Some(("text/plain", PreviewTextFormat::Code))
         }
         _ => None,
@@ -491,19 +487,16 @@ fn decode_truncated_utf8(bytes: &[u8]) -> Result<String, PreviewError> {
 }
 
 fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, PreviewError> {
-    if !bytes.len().is_multiple_of(2) {
+    let (pairs, tail) = bytes.as_chunks::<2>();
+    if !tail.is_empty() {
         return Err(PreviewError::Encoding);
     }
-    let units = bytes
-        .chunks_exact(2)
-        .map(|chunk| {
-            if little_endian {
-                u16::from_le_bytes([chunk[0], chunk[1]])
-            } else {
-                u16::from_be_bytes([chunk[0], chunk[1]])
-            }
-        })
-        .collect::<Vec<_>>();
+    let decode = if little_endian {
+        u16::from_le_bytes
+    } else {
+        u16::from_be_bytes
+    };
+    let units = pairs.iter().copied().map(decode).collect::<Vec<_>>();
     String::from_utf16(&units).map_err(|_| PreviewError::Encoding)
 }
 
@@ -533,6 +526,31 @@ mod tests {
         assert_eq!(decode_text(&[0xEF, 0xBB, 0xBF, b'a']).unwrap(), "a");
         assert_eq!(decode_text(&[0xFF, 0xFE, b'a', 0]).unwrap(), "a");
         assert_eq!(decode_text(&[0xFE, 0xFF, 0, b'a']).unwrap(), "a");
+    }
+
+    #[test]
+    fn utf16_preserves_surrogate_pairs_and_rejects_partial_units() {
+        for little_endian in [true, false] {
+            let mut bytes = if little_endian {
+                vec![0xFF, 0xFE]
+            } else {
+                vec![0xFE, 0xFF]
+            };
+            for unit in "日志📄".encode_utf16() {
+                bytes.extend(if little_endian {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                });
+            }
+            assert_eq!(decode_text(&bytes).unwrap(), "日志📄");
+            for missing in [1, 2] {
+                assert!(matches!(
+                    decode_text(&bytes[..bytes.len() - missing]),
+                    Err(PreviewError::Encoding)
+                ));
+            }
+        }
     }
 
     #[test]

@@ -337,7 +337,8 @@ mod tests {
 
     #[test]
     fn xml_preview_keeps_entities_whitespace_and_cdata() {
-        let xml = "<root>\r\n\t<node text=\"a  &gt; b\"/>\r\n\r\n  <![CDATA[<keep/>]]>\r</root>\r\n";
+        let xml =
+            "<root>\r\n\t<node text=\"a  &gt; b\"/>\r\n\r\n  <![CDATA[<keep/>]]>\r</root>\r\n";
         assert_eq!(
             render_text(xml, Some(PreviewTextFormat::Xml)),
             "<root>\n\t<node text=\"a  &gt; b\"/>\n\n  <![CDATA[<keep/>]]>\n</root>\n"
