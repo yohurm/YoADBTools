@@ -68,7 +68,7 @@ export interface ScrollerBinderHost {
    * 用户手势（滚轮 / 拖轨 / 翻页 / 键盘）引起的偏移，在事件里同步上报。
    * 跟尾判定不能等帧拍：等一帧，新数据批已经把视口钉回尾部，用户的滚动就被吃掉。
    */
-  onUserScroll?: (block: number, inline: number) => void;
+  onUserScroll?: (block: number, inline: number, atEnd: boolean | null) => void;
 }
 
 export interface ScrollerBinder {
@@ -221,9 +221,11 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
   };
 
   /** 用户手势后的同步上报：跟尾/触底判定走这一条，不排进 rAF。 */
-  const emitUserScroll = (): void => {
+  const emitUserScroll = (horizontal = false): void => {
     const off = session.offset();
-    host.onUserScroll?.(off.block, off.inline);
+    // 直接使用运动模型的边界，包含横向滚动条占用的高度。横向手势不改变跟随意图。
+    const end = resolveScrollerScrollEnd(metrics.viewBlock, metrics.contentBlock);
+    host.onUserScroll?.(off.block, off.inline, horizontal ? null : off.block >= end);
   };
 
   const commitPhase = (
@@ -480,7 +482,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
         thumbTop: thumbLeft,
       }),
     );
-    emitUserScroll();
+    emitUserScroll(true);
   };
 
   const onWheel = (event: WheelEvent): void => {
@@ -505,7 +507,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
       if (next === off.inline) return;
       blockEvent(event);
       applyScrollLeft(next);
-      emitUserScroll();
+      emitUserScroll(true);
       return;
     }
     const end = resolveScrollerScrollEnd(metrics.viewBlock, metrics.contentBlock);
@@ -727,7 +729,7 @@ export function createScrollerBinder(host: ScrollerBinderHost): ScrollerBinder {
         next,
       }),
     );
-    emitUserScroll();
+    emitUserScroll(true);
   };
 
   const onInlineLanePointerDown = (event: PointerEvent): void => {

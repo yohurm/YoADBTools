@@ -59,12 +59,10 @@ import { isModKey } from "../keymap/chord";
 import { YoScroller, type YoScrollerHandle, type ScrollerBarState } from "./Scroller";
 import {
   INDEX_PAGE_MARGIN,
-  indexAtTail,
   indexFetchAt,
   indexFromOffset,
   indexPageHolds,
   indexPageShift,
-  indexTailOffset,
   indexViewRows,
 } from "./index-model";
 import { scrollerPlaneTransform, type ScrollerAxis } from "./scroller-model";
@@ -297,52 +295,28 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     return isStuckToBottom(extentBlockMemo(), viewBlockSize(), scrollerHandle.offset());
   };
 
-  /**
-   * 行号滚轴下的触底判据：末行是否已进视口。
-   * 不能用 `measureAtBottom`：`lineCovers()` 时内层只有视口高、偏移恒 0，
-   * 拿「总高 − 视口 − 偏移」算会永远判成不在底部，跟尾中的用户滚动就会被误判成冻结。
-   */
-  const lineAtTail = (): boolean => {
-    const scale = lineScale();
-    if (!scale) return measureAtBottom();
-    const height = itemHeight();
-    if (height <= 0) return true;
-    const first = indexFromOffset(scrollerOffset(), height);
-    return indexAtTail(first, indexViewRows(viewBlockSize(), height), scale.total);
-  };
-
-  /**
-   * 触底状态唯一上报口：值不变不喊，变了才写 lastAtBottom 并通知调用方。
-   * 跟尾（回底恢复）与冻结（离开底部）都走这一条，禁止各处自己比对 lastAtBottom。
-   */
-  const reportAtBottom = (atBottom: boolean): void => {
-    if (!shouldEmitAtBottom(isAutoScrolling, atBottom, lastAtBottom)) return;
-    lastAtBottom = atBottom;
-    props.onAtBottomChange?.(atBottom);
-  };
-
-  /**
-   * 程序化滚动后的触底观测（钉尾 / 尺寸变化 / 换文档后）。
-   * 跟尾时只报「回到尾部」：离开底部由 `noteUserScroll` 在事件里同步判，
-   * 不在这里补——否则程序化钉尾前后的短暂未对齐会被当成用户离开。
-   */
+  // 普通列表仍报告几何触底。日志按行滚动时，只有用户的纵向手势改变阅读意图。
   const emitAtBottom = (): void => {
-    if (lineSync || isAutoScrolling) return;
-    const atBottom = lineAtTail();
-    if (lineScale() && props.autoScrollToBottom?.() && !atBottom) return;
-    reportAtBottom(atBottom);
+    if (lineScale() || lineSync || isAutoScrolling) return;
+    const bottom = measureAtBottom();
+    if (!shouldEmitAtBottom(isAutoScrolling, bottom, lastAtBottom)) return;
+    lastAtBottom = bottom;
+    props.onAtBottomChange?.(bottom);
   };
 
-  /**
-   * 用户手势（滚轮 / 拖轨 / 翻页 / 键盘）后的同步判定。
-   * 必须同步：排进 rAF 再判，下一批数据已经把视口钉回尾部，用户的滚动就被吃掉
-   * ——「上滑查看被自动下滑」正是这条竞态。判定同时更新跟尾闸门。
-   */
-  const noteUserScroll = (): void => {
-    if (lineSync || isAutoScrolling) return;
-    const atBottom = lineAtTail();
-    if (lineScale()) linePinned = atBottom;
-    reportAtBottom(atBottom);
+  const noteUserScroll = (block: number, atEnd: boolean | null): void => {
+    if (!lineScale()) return emitAtBottom();
+    if (atEnd === null) return;
+    linePinned = atEnd;
+    if (lastAtBottom !== atEnd) {
+      lastAtBottom = atEnd;
+      props.onAtBottomChange?.(atEnd);
+    }
+    const top = block <= 0;
+    if (lastAtTop !== top) {
+      lastAtTop = top;
+      props.onAtTopChange?.(top);
+    }
   };
 
   const snapToBottom = (): void => {
@@ -846,29 +820,24 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     if (follow !== lineFollowed) {
       lineFollowed = follow;
       // 外部重新请求跟尾（回到底部 / 「N 条新日志」按钮）：重新接管视口。
-      if (follow) linePinned = true;
+      linePinned = follow;
+      lastAtBottom = follow;
     }
     if (follow && linePinned) {
       lineLatched = true;
       lineSeenAt = at;
-      moveLine(indexTailOffset(virtualTotalHeight(scale.total, height), view));
+      lineSync = true;
+      scrollerHandle.scrollToEnd();
+      lineSync = false;
+      lastAtTop = scrollerHandle.offset() <= 0;
       return;
-    }
-    if (follow) {
-      // 用户手势已把视口拖离尾部：本批不拉回尾，当场抬跟滚（不再等帧拍）。
-      lineLatched = false;
-      lineSeenAt = at;
-      reportAtBottom(false);
     }
     if (lineCovers() && delta !== 0) {
       lineSeenAt = at;
       // 正值=头部被裁，向上补偿；负值=向上分页前插，向下补偿保持视口锚点。
       moveLine(Math.max(0, scrollerHandle.offset() - delta * height));
     }
-    const max = indexTailOffset(virtualTotalHeight(scale.total, height), view);
-    if (lineCovers() && scrollerHandle.offset() > max) {
-      moveLine(max);
-    }
+    if (scrollerHandle.offset() > 0) lastAtTop = false;
     if (lineLatched) {
       lineLatched = false;
       lineSeenAt = at;
@@ -891,18 +860,6 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
     const live = scrollerOffset();
     const viewRows = indexViewRows(view, height);
     const first = indexFromOffset(live, height);
-    const atTop = first <= 0;
-    if (atTop !== lastAtTop) {
-      lastAtTop = atTop;
-      props.onAtTopChange?.(atTop);
-    }
-    const atTail = indexAtTail(first, viewRows, scale.total);
-    const follow = props.autoScrollToBottom?.() ?? false;
-    if (follow && !atTail) {
-      reportAtBottom(false);
-    } else if (!follow && atTail) {
-      reportAtBottom(true);
-    }
     if (lineCovers()) return;
     const pageRows = props.items().length;
     if (indexPageHolds(scale.at, pageRows, first, viewRows, scale.total, INDEX_PAGE_MARGIN)) {
@@ -960,10 +917,7 @@ export function YoVirtualList<T>(props: YoVirtualListProps<T>): JSX.Element {
           props.onOffset?.(block, inline);
           reportLine();
         }}
-        onUserScroll={() => {
-          // 用户手势当场判定跟尾，不等帧拍：数据批不得抢在判定前把视口钉回尾。
-          noteUserScroll();
-        }}
+        onUserScroll={(block, _inline, atEnd) => noteUserScroll(block, atEnd)}
         viewRef={(el) => {
           container = el;
           props.hostRef?.(el);

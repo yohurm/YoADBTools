@@ -469,6 +469,45 @@ describe("YoVirtualList", () => {
     expect(api.current?.offset()).toBe(up);
   });
 
+  it("不足一行的上滑立即解除跟随，换页、缩短文档、横滑都不能恢复跟随", async () => {
+    const [items, setItems] = createSignal(makeItems(100));
+    const [follow, setFollow] = createSignal(true);
+    const api = captureHandle();
+    const { container } = render(() => (
+      <YoVirtualList
+        items={items}
+        itemHeight={20}
+        contentWidth={() => 1800}
+        autoScrollToBottom={follow}
+        lineScale={() => ({ total: items().length, at: 0 })}
+        onAtBottomChange={setFollow}
+        handle={api.bind}
+        renderRow={TestRow}
+      />
+    ));
+    const list = scroller(container);
+    Object.defineProperty(list, "clientHeight", { value: 207, configurable: true });
+    Object.defineProperty(list, "clientWidth", { value: 600, configurable: true });
+    setItems(makeItems(101));
+    await Promise.resolve();
+    fireEvent.wheel(list, { deltaY: -1 });
+    expect(follow()).toBe(false);
+    const offset = api.current?.offset();
+    setItems(makeItems(120));
+    expect(api.current?.offset()).toBe(offset);
+    setItems(makeItems(2));
+    fireEvent.wheel(list, { deltaX: 120 });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(follow()).toBe(false);
+    setItems(makeItems(150));
+    expect(follow()).toBe(false);
+    fireEvent.wheel(list, { deltaY: 4000 });
+    expect(follow()).toBe(true);
+    fireEvent.wheel(list, { deltaY: -1 });
+    setItems(makeItems(151));
+    expect(follow()).toBe(false);
+  });
+
   it("上滑冻结后滚回底部：重新接管跟尾，下一批继续钉尾", async () => {
     const [items, setItems] = createSignal(makeItems(100));
     const [follow, setFollow] = createSignal(true);
